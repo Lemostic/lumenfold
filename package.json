@@ -1,7 +1,7 @@
 {
   "name": "lumenfold",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "本地优先、可插件扩展的照片资产管理器",
   "license": "AGPL-3.0-or-later",
   "packageManager": "pnpm@10.12.4",

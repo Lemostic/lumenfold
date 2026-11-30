@@ -1,6 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type {
   AppInfo,
+  AssetFace,
   AssetMetadata,
   AssetQuery,
   AssetSummary,
@@ -10,6 +11,7 @@ import type {
   DiscoveryReport,
   EnhanceProgress,
   EnhancementTask,
+  FaceAnalysisProgress,
   LibraryStats,
   ModelEntry,
   PersonSummary,
@@ -75,6 +77,18 @@ export const bridge = {
   assetMetadata: (assetId: string) =>
     invoke<AssetMetadata>("asset_metadata", { assetId }),
   listPeople: () => invoke<PersonSummary[]>("list_people"),
+  /**
+   * 人像分析：YuNet 检测 → ArcFace 嵌入 → 聚类。增量运行——已经分析过的照片
+   * 自动跳过，重跑只补新照片。进度与取消与扫描/增强同一套节拍。
+   */
+  startFaceAnalysis: () => invoke<FaceAnalysisProgress>("start_face_analysis"),
+  cancelFaceAnalysis: () => invoke<FaceAnalysisProgress>("cancel_face_analysis"),
+  faceAnalysisProgress: () => invoke<FaceAnalysisProgress>("face_analysis_progress"),
+  /** 给一个人命名或改名；空串等于清除名字。 */
+  renamePerson: (personId: string, name: string) =>
+    invoke<PersonSummary>("rename_person", { personId, name }),
+  /** 一张照片里检测到的人脸（含归属人），检查器用。 */
+  assetFaces: (assetId: string) => invoke<AssetFace[]>("asset_faces", { assetId }),
   search: (req: SearchRequest) => invoke<SearchResult[]>("search", { req }),
   listModels: () => invoke<ModelEntry[]>("list_models"),
   /**
@@ -96,6 +110,11 @@ export const bridge = {
   enhanceProgress: () => invoke<EnhanceProgress>("enhance_progress"),
   startEnhancement: (assetId: string) => invoke<EnhancementTask>("start_enhancement", { assetId }),
   enhancementTasks: () => invoke<EnhancementTask[]>("enhancement_tasks"),
+  /**
+   * 取消一个正在跑的增强任务。任务已经结束就安静地不动——按秒轮询的界面
+   * 按下取消到命令落地之间任务可能刚好自己跑完，那不是错误。
+   */
+  cancelEnhancementTask: (id: string) => invoke<void>("cancel_enhancement_task", { id }),
 
   cancelEnhance: () => invoke<void>("cancel_enhance"),
 };

@@ -1,8 +1,9 @@
-import { SidebarSimple } from "@phosphor-icons/react";
+import { ArrowRight, SidebarSimple } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
 import { Rating } from "../components/Rating";
 import { IconButton } from "../components/Button";
-import { useAssetMetadata } from "../state/library";
+import { FaceCrop } from "../components/FaceCrop";
+import { useAssetFaces, useAssetMetadata } from "../state/library";
 import { ui, useUi } from "../state/ui";
 import {
   formatAperture,
@@ -36,7 +37,7 @@ export function Inspector({ asset, selectedCount }: InspectorProps) {
     <aside
       aria-label="检查器"
       className={[
-        "flex w-72 shrink-0 flex-col border-l border-line bg-surface",
+        "lf-panel-top flex w-72 shrink-0 flex-col border-l border-line bg-surface",
         // 窄窗(<1180px)下内容区优先,检查器浮在上层,不挤压网格宽度
         "max-[1179px]:absolute max-[1179px]:inset-y-0 max-[1179px]:right-0",
         "max-[1179px]:z-[var(--lf-z-overlay)] max-[1179px]:shadow-pop",
@@ -51,7 +52,8 @@ export function Inspector({ asset, selectedCount }: InspectorProps) {
         </IconButton>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto scroll-area">
+      {/* 末尾多留一格：最后一节没有分隔线，内容直接贴着面板底边会显得没写完。 */}
+      <div className="min-h-0 flex-1 overflow-y-auto pb-3 scroll-area">
         {asset ? <AssetDetail asset={asset} /> : <BulkDetail count={selectedCount} />}
       </div>
     </aside>
@@ -80,7 +82,7 @@ function AssetDetail({ asset }: { asset: DemoAsset }) {
       </section>
 
       <section className="border-b border-line p-3">
-        <h3 className="mb-2 text-xs font-medium text-ink-2">文件</h3>
+        <h3 className="lf-section-label mb-2">文件</h3>
         <Meta>
           <Term>尺寸</Term>
           <Value>
@@ -106,8 +108,10 @@ function AssetDetail({ asset }: { asset: DemoAsset }) {
         </Meta>
       </section>
 
+      <FacesSection asset={asset} />
+
       <section className="border-b border-line p-3">
-        <h3 className="mb-2 text-xs font-medium text-ink-2">拍摄参数</h3>
+        <h3 className="lf-section-label mb-2">拍摄参数</h3>
         {metadata.status === "loading" ? (
           <div className="flex flex-col gap-1.5">
             {[0, 1, 2, 3].map((i) => (
@@ -147,7 +151,7 @@ function AssetDetail({ asset }: { asset: DemoAsset }) {
       {metadata.status === "ready" && metadata.value ? (
         <>
           <section className="border-b border-line p-3">
-            <h3 className="mb-2 text-xs font-medium text-ink-2">关键词</h3>
+            <h3 className="lf-section-label mb-2">关键词</h3>
             {metadata.value.keywords.length === 0 ? (
               <p className="text-xs text-ink-3">这张照片还没有关键词</p>
             ) : (
@@ -165,7 +169,7 @@ function AssetDetail({ asset }: { asset: DemoAsset }) {
           </section>
 
           <section className="p-3">
-            <h3 className="mb-2 text-xs font-medium text-ink-2">说明</h3>
+            <h3 className="lf-section-label mb-2">说明</h3>
             <p className="selectable text-xs leading-relaxed whitespace-pre-wrap text-ink-2">
               {metadata.value.caption ?? "还没有说明文字"}
             </p>
@@ -173,6 +177,56 @@ function AssetDetail({ asset }: { asset: DemoAsset }) {
         </>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * 这张照片里的人。
+ *
+ * 人像识别的结果在这里有了第二个出口：以前它只活在人物页，
+ * 用户翻到一张合影时无从知道宿主已经认出了谁。每一行都能直接跳到
+ * 那个人的全部照片——这是浏览照片时最自然的下一步。
+ *
+ * 没有人脸时整节不渲染：一句「这张照片里没有人」会把 90% 的照片
+ * 都变成占位说明，而那不是用户需要被告知的事。
+ */
+function FacesSection({ asset }: { asset: DemoAsset }) {
+  const faces = useAssetFaces(asset.id);
+  if (faces.status !== "ready" || faces.value.length === 0) return null;
+
+  return (
+    <section className="border-b border-line p-3">
+      <h3 className="lf-section-label mb-2">
+        这张照片里的人
+        <span className="tabular ml-1.5 text-ink-3">{faces.value.length}</span>
+      </h3>
+      <ul className="flex flex-col gap-0.5">
+        {faces.value.map((face, index) => (
+          <li key={`${face.personId}-${index}`}>
+            <button
+              type="button"
+              onClick={() => ui.openPerson(face.personId)}
+              title={`查看 ${face.name ?? "这个人物"} 的全部照片`}
+              className="lf-press flex w-full items-center gap-2.5 rounded-md p-1.5 text-left hover:bg-surface-2 active:translate-y-px"
+            >
+              <span className="block h-8 w-8 shrink-0 overflow-hidden rounded-full border border-line bg-sunken">
+                <FaceCrop
+                  src={asset.thumbUrl}
+                  box={face.box}
+                  size={32}
+                  aspect={asset.height > 0 ? asset.width / asset.height : 1}
+                  fill={0.72}
+                />
+              </span>
+              <span className="min-w-0 flex-1 truncate text-xs text-ink-2">
+                {face.name ?? "未命名人物"}
+              </span>
+              <ArrowRight size={12} className="shrink-0 text-ink-3" />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

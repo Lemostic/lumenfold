@@ -10,6 +10,7 @@ pub mod discover;
 pub mod enhance;
 pub mod enhance_tasks;
 pub mod error;
+pub mod faces;
 pub mod files;
 pub mod library;
 pub mod library_index;
@@ -27,6 +28,8 @@ pub fn run() {
         .manage(Mutex::new(library::LibraryState::empty()))
         // 模型状态和图库状态一样是单锁结构，下载线程只往里写字节数。
         .manage(Mutex::new(models::ModelState::empty()))
+        // 人脸索引：检测/嵌入的落盘结果与聚类。内容在 `faces::restore` 里回填。
+        .manage(Mutex::new(faces::FaceStore::default()))
         // 缩略图磁盘缓存。缓存目录要 `AppHandle` 才拿得到，而 `manage` 只能挂在
         // builder 上，所以这里先注册空壳，目录和预算在 `setup` 里补上。
         .manage(thumbstore::ThumbStore::default());
@@ -56,6 +59,8 @@ pub fn run() {
             models::install_crypto_provider();
             models::reconcile(app.handle());
             enhance_tasks::restore(app.handle());
+            // 上一次人像分析的结果回到内存；读不出来就从空索引开始。
+            faces::restore(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -76,9 +81,15 @@ pub fn run() {
             commands::edit_image,
             commands::enhance_progress,
             commands::cancel_enhance,
-                         enhance_tasks::start_enhancement,
-             enhance_tasks::enhancement_tasks,
-             commands::list_people,
+            enhance_tasks::start_enhancement,
+            enhance_tasks::enhancement_tasks,
+            enhance_tasks::cancel_enhancement_task,
+            faces::list_people,
+            faces::start_face_analysis,
+            faces::cancel_face_analysis,
+            faces::face_analysis_progress,
+            faces::rename_person,
+            faces::asset_faces,
             commands::search,
             models::list_models,
             models::start_model_download,

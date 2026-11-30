@@ -213,6 +213,9 @@ export const DEMO_PEOPLE: PersonSummary[] = [
 ].map((person, index) => ({
   ...person,
   coverAssetId: demo.assets[COVER_SOURCE_INDEX[index] ?? 0]?.id ?? null,
+  // 演示图库没有真实的人脸框，封面退化成普通 cover 显示——
+  // 编一个框出来只会让评估界面的人以为这个位置是算出来的。
+  coverBox: null,
 }));
 
 export const DEMO_MODELS: ModelEntry[] = [

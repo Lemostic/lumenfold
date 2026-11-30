@@ -211,7 +211,7 @@ impl Default for AssetQuery {
 }
 
 /// A clustered person in the face index.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PersonSummary {
     /// Stable person identifier.
@@ -220,10 +220,56 @@ pub struct PersonSummary {
     pub name: Option<String>,
     /// Asset used as the avatar in the UI.
     pub cover_asset_id: Option<String>,
+    /// 封面上那张脸的归一化框 `[x, y, w, h]`。
+    ///
+    /// 界面拿它把头像对准人脸：`cover_asset_id` 指的是一整张照片，
+    /// 直接当头像显示会是一张缩到看不清脸的风景照。有了框，前端用
+    /// `object-position` + 放大就能裁出人脸而不必另存一份人脸图。
+    pub cover_box: Option<[f32; 4]>,
     /// Number of detected faces for this person.
     pub face_count: u32,
     /// Number of distinct assets this person appears in.
     pub asset_count: u32,
+}
+
+/// 人像分析的进度快照，[`crate::faces`] 的轮询契约。
+///
+/// 形状与 [`crate::enhance::EnhanceProgress`] 一致——前端已经有一套
+/// 「轮询 + 进度条 + 取消」的节拍，这里照着来，不发明第二种。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct FaceAnalysisProgress {
+    /// An analysis is in flight right now.
+    pub running: bool,
+    /// Assets processed so far in this run.
+    pub done: u32,
+    /// Assets this run is going to process in total.
+    pub total: u32,
+    /// The most recent run was stopped by the user.
+    pub cancelled: bool,
+    /// Faces found so far in this run.
+    pub faces: u32,
+    /// `directml` / `mixed` / `cpu` / `unloaded` — what actually ran.
+    pub provider: String,
+    /// Why the most recent run failed; cleared on the next start.
+    pub error: Option<String>,
+    /// 至少完整跑过一次分析（落盘索引存在）。区分「没跑过」和「跑过但没有脸」。
+    pub initialized: bool,
+}
+
+/// 一张照片里的一个人脸及其归属，检查器用。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AssetFace {
+    /// Cluster this face belongs to.
+    pub person_id: String,
+    /// Cluster name, when the user has set one.
+    pub name: Option<String>,
+    /// Detection score 0–1.
+    pub score: f32,
+    /// 检测框 `[x, y, w, h]`，相对整张照片的归一化坐标。
+    #[serde(rename = "box")]
+    pub box_: [f32; 4],
 }
 
 /// Query payload for `search`.

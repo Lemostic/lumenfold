@@ -12,6 +12,7 @@ import {
 import {
   TAG_META,
   hasTag,
+  type AssetFace,
   type AssetMetadata,
   type AssetQuery,
   type AssetSummary,
@@ -19,6 +20,7 @@ import {
   type BatchReport,
   type BatchRequest,
   type DiscoveryReport,
+  type FaceAnalysisProgress,
   type LibraryStats,
   type ModelEntry,
   type PersonSummary,
@@ -48,6 +50,14 @@ interface DataSource {
   tagCounts(): Promise<AssetTagCount[]>;
   metadata(assetId: string): Promise<AssetMetadata>;
   people(): Promise<PersonSummary[]>;
+  /** 人像分析：开始（增量）/ 取消 / 轮询进度。 */
+  startFaceAnalysis(): Promise<FaceAnalysisProgress>;
+  cancelFaceAnalysis(): Promise<FaceAnalysisProgress>;
+  faceAnalysisProgress(): Promise<FaceAnalysisProgress>;
+  /** 给一个人命名或改名；空串等于清除。 */
+  renamePerson(personId: string, name: string): Promise<PersonSummary>;
+  /** 一张照片里检测到的人脸（含归属人）。 */
+  assetFaces(assetId: string): Promise<AssetFace[]>;
   search(req: SearchRequest): Promise<Array<{ asset: DemoAsset; score: number }>>;
   models(): Promise<ModelEntry[]>;
   /** `licenseAccepted` 必须为 true 才会真的发出请求，见 ADR-0002 §4。 */
@@ -148,6 +158,20 @@ const demoSource: DataSource = {
     return found;
   },
   people: async () => DEMO_PEOPLE,
+  // 演示图库没有人脸索引：伪造一个「分析完成」比不提供更糟，如实报错。
+  startFaceAnalysis: async () => {
+    throw new Error("演示模式没有人像识别可以运行");
+  },
+  cancelFaceAnalysis: async () => {
+    throw new Error("演示模式没有正在运行的人像分析");
+  },
+  faceAnalysisProgress: async () => {
+    throw new Error("演示模式没有人像识别");
+  },
+  renamePerson: async () => {
+    throw new Error("演示图库的人物是内置数据，不能改名");
+  },
+  assetFaces: async () => [],
   search: async (req) => demoSearch(req),
   models: async () => DEMO_MODELS,
   // 演示模式只展示注册表。伪造下载进度比不提供按钮更糟，如实报错。
@@ -178,6 +202,11 @@ const hostSource: DataSource = {
   tagCounts: () => bridge.assetTagCounts(),
   metadata: (assetId) => bridge.assetMetadata(assetId),
   people: () => bridge.listPeople(),
+  startFaceAnalysis: () => bridge.startFaceAnalysis(),
+  cancelFaceAnalysis: () => bridge.cancelFaceAnalysis(),
+  faceAnalysisProgress: () => bridge.faceAnalysisProgress(),
+  renamePerson: (personId, name) => bridge.renamePerson(personId, name),
+  assetFaces: (assetId) => bridge.assetFaces(assetId),
   search: async (req) => {
     const rows = await bridge.search(req);
     return rows.map((row) => ({ ...row, asset: { ...row.asset, thumbUrl: thumbnailUrl(row.asset, 384) } }));
@@ -192,7 +221,7 @@ const hostSource: DataSource = {
  *
  * 请求尺寸必须向上取整到档位，而不是照着格子的 CSS 像素写死：
  * 窗口每缩放一次就换一个新宽度，等于每缩放一次全库缩略图缓存全部作废。
- * 四档已经够密——密度滑块的最小值 120 落到 128，最大值 360 落到 512，
+ * 四档已经够密——行高滑块的最小值 120 落到 128，最大值 360 落到 512，
  * 中间两档留给照片墙和检查器预览。
  */
 const THUMB_BUCKETS = [128, 256, 384, 512] as const;
@@ -586,6 +615,102 @@ export function usePagedAssets(
 
 export function usePeople(): AsyncResource<PersonSummary[]> {
   return useAsync("people", () => dataSource.people());
+}
+
+/**
+ * 人像分析的状态 + 动作。
+ *
+ * 与 `useModels` 同一种形状：宿主没有推送通道，进度靠轮询；只在真的在跑
+ * 的时候轮询，跑完立刻停。分析结束后自动刷新人物列表与资产列表——
+ * 调用方（人物页）只管渲染这里给出来的东西。
+ *
+ * `refreshPeople` 由调用方传进来（就是它自己 `usePeople().refresh`），
+ * 因为「分析完了要更新谁的列表」这个问题的答案在调用点。
+ */
+export function useFaceAnalysis(refreshPeople: () => void) {
+  const [progress, setProgress] = useState<FaceAnalysisProgress | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const alive = useRef(true);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  const refresh = useCallback(() => {
+    if (!hostAvailable) return;
+    void dataSource.faceAnalysisProgress().then(
+      (next) => {
+        if (alive.current) setProgress(next);
+      },
+      // 演示模式或宿主不可用：不显示进度块，也不把它渲染成一个错误红条。
+      () => undefined,
+    );
+  }, []);
+
+  // 挂载时取一次，之后只在 running 时轮询。
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  const running = progress?.running ?? false;
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (!running) {
+      // 跑完的那一次要刷新人物列表——新簇就是这时候出现的。
+      if (wasRunning.current) refreshPeople();
+      wasRunning.current = false;
+      return;
+    }
+    wasRunning.current = true;
+    const timer = window.setInterval(refresh, 500);
+    return () => window.clearInterval(timer);
+  }, [running, refresh, refreshPeople]);
+
+  const start = useCallback(() => {
+    setError(null);
+    return dataSource.startFaceAnalysis().then(
+      (next) => {
+        if (alive.current) setProgress(next);
+      },
+      (raw: unknown) => {
+        if (alive.current) setError(describeError(raw));
+      },
+    );
+  }, []);
+
+  const cancel = useCallback(() => {
+    return dataSource.cancelFaceAnalysis().then(
+      (next) => {
+        if (alive.current) setProgress(next);
+      },
+      (raw: unknown) => {
+        if (alive.current) setError(describeError(raw));
+      },
+    );
+  }, []);
+
+  /** 改完名字之后宿主返回新的 PersonSummary，直接用返回值刷新本地缓存，
+   *  同时触发列表刷新，避免「改完名字还能看到旧名字一秒」。 */
+  const rename = useCallback(
+    (personId: string, name: string) =>
+      dataSource.renamePerson(personId, name).then((next) => {
+        refreshPeople();
+        return next;
+      }),
+    [refreshPeople],
+  );
+
+  return { progress, error, start, cancel, refresh, rename };
+}
+
+/** 一张照片里的人脸，检查器用。`assetId` 为 null 时不请求。 */
+export function useAssetFaces(assetId: string | null): AsyncResource<AssetFace[]> {
+  return useAsync(`asset-faces:${assetId ?? ""}`, async () =>
+    assetId ? dataSource.assetFaces(assetId) : [],
+  );
 }
 
 /**

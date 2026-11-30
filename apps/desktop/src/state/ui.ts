@@ -8,9 +8,9 @@ export type LayoutId = "grid" | "wall";
 
 export interface UiState {
   view: ViewId;
-  /** 网格的缩略图行高目标（px）。行高统一是虚拟滚动不掉帧的前提。 */
+  /** 网格的缩略图行高目标（px）。实际行高围着它浮动，每行正好铺满宽度。 */
   rowHeight: number;
-  /** 照片墙的格子边长（px）。与 rowHeight 互不影响，各自记忆。 */
+  /** 照片墙流条里缩略图的高度（px）。与 rowHeight 互不影响，各自记忆。 */
   wallCell: number;
   layout: LayoutId;
   /** 照片墙是否按拍摄年月分组。关掉就是纯粹的一格格。 */
@@ -66,11 +66,26 @@ const MIN_ROW_HEIGHT = 120;
 const MAX_ROW_HEIGHT = 360;
 const MIN_WALL_CELL = 96;
 const MAX_WALL_CELL = 320;
+/**
+ * 两个滑块的步长。
+ *
+ * 步长不只是「每次跳多少」：原生 range 会把值吸附到 min + k·step 的格子上，
+ * 而状态里的值如果不也吸附到同一张格子上，控件位置和旁边那个数字就会
+ * 对不上——滑块停在 176，数字却写着 168，用户怎么拖都改不动那个数。
+ */
+export const ROW_HEIGHT_STEP = 20;
+export const WALL_CELL_STEP = 8;
+
+/** 把值吸附到滑块的格子上。 */
+function snap(value: number, min: number, max: number, step: number): number {
+  const snapped = min + Math.round((value - min) / step) * step;
+  return Math.min(max, Math.max(min, snapped));
+}
 
 let state: UiState = {
   view: "library",
   rowHeight: 200,
-  wallCell: 168,
+  wallCell: 120,
   layout: "grid",
   wallGroups: true,
   markMode: false,
@@ -130,11 +145,11 @@ export const ui = {
   },
 
   setRowHeight(rowHeight: number) {
-    set({ rowHeight: Math.min(MAX_ROW_HEIGHT, Math.max(MIN_ROW_HEIGHT, rowHeight)) });
+    set({ rowHeight: snap(rowHeight, MIN_ROW_HEIGHT, MAX_ROW_HEIGHT, ROW_HEIGHT_STEP) });
   },
 
   setWallCell(wallCell: number) {
-    set({ wallCell: Math.min(MAX_WALL_CELL, Math.max(MIN_WALL_CELL, wallCell)) });
+    set({ wallCell: snap(wallCell, MIN_WALL_CELL, MAX_WALL_CELL, WALL_CELL_STEP) });
   },
 
   setLayout(layout: LayoutId) {

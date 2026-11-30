@@ -7,7 +7,7 @@ default-members = [".", "crates/*"]
 
 [package]
 name = "lumenfold-desktop"
-version = "0.1.0"
+version = "0.2.0"
 description = "Lumenfold photo asset manager"
 authors = ["Lumenfold contributors"]
 license = "AGPL-3.0-or-later"

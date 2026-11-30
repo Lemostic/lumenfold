@@ -134,7 +134,7 @@ cd apps/desktop/src-tauri && cargo test --workspace   # 后端单元测试
 
 模型权重**不随安装包分发**，也不进本仓库。安装完成后由使用者自行在应用内下载，下载前展示该模型的完整许可并需显式接受，接受动作留痕。
 
-不同模型的许可不同：默认注册表只收录宿主能替用户判断许可的权重（MIT / Apache-2.0 且无额外部署限制）；许可不清或非商用的权重（如 InsightFace 系）走用户自备通道，宿主提供路径配置与加载能力，但不提供下载入口，也不代为断言许可。依赖这类模型的功能会在界面上显示「非商用」提示。宿主自身的 AGPL-3.0-or-later 不覆盖模型权重，也不能使非商用权重变为可商用。逐项核查结果与分发规则见 [docs/adr/0002-model-distribution-and-licensing.md](./docs/adr/0002-model-distribution-and-licensing.md)。
+不同模型的许可不同：默认注册表只收录宿主能替用户判断许可的权重（MIT / Apache-2.0 且无额外部署限制）；许可不清或非商用的权重（如 InsightFace 系）走用户自备通道，宿主提供路径配置与加载能力，但不提供下载入口，也不代为断言许可。依赖这类模型的功能会在界面上显示「非商用」提示。宿主自身的 AGPL-3.0-or-later 不覆盖模型权重，也不能使非商用权重变为可商用。逐项核查结果与分发规则见 [docs/adr/0002-model-distribution-and-licensing.md](./docs/adr/0002-model-distribution-and-licensing.md)，人像识别为何如此落地见 [docs/adr/0003-face-pipeline.md](./docs/adr/0003-face-pipeline.md)。
 
 ## 状态
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { bridge, hostAvailable } from "../lib/ipc";
+import { EnhanceProgressBar } from "./EnhanceProgress";
 import type { EnhanceProgress } from "../lib/types";
 
 /**
@@ -87,7 +88,7 @@ export function EnhancePanel({
         </>
       ) : (
         <>
-          <ProgressBar progress={progress} />
+          <EnhanceProgressBar progress={progress} className="mt-2" />
           <p className="tabular mt-1.5 text-ink-3">
             {progress?.provider === "unloaded" || progress == null
               ? "正在加载模型…"
@@ -109,33 +110,6 @@ export function EnhancePanel({
           </button>
         </>
       )}
-    </div>
-  );
-}
-
-function ProgressBar({ progress }: { progress: EnhanceProgress | null }) {
-  const total = progress?.total ?? 0;
-  const done = progress?.done ?? 0;
-  // 还在建模（total 为 0）时给一条不确定的满格底色，而不是假装进度是 0%：
-  // 9-11 秒的建模期里一个不动的 0% 看起来像是卡住了。
-  const percent = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : null;
-
-  return (
-    <div
-      role="progressbar"
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={percent ?? undefined}
-      aria-label="画质增强进度"
-      className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface-3"
-    >
-      <div
-        className={[
-          "h-full rounded-full bg-accent transition-[width] duration-(--lf-duration)",
-          percent === null ? "w-full animate-pulse" : "",
-        ].join(" ")}
-        style={percent === null ? undefined : { width: `${percent}%` }}
-      />
     </div>
   );
 }

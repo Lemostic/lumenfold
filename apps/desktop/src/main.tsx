@@ -6,6 +6,11 @@ import "./styles/app.css";
 import { AppShell } from "./layout/AppShell";
 import { bindEditHandler } from "./components/Lightbox";
 import { bridge, hostAvailable } from "./lib/ipc";
+import { suppressContextMenu } from "./lib/suppressContextMenu";
+
+// 桌面外壳不该有网页右键菜单。必须在挂载前装上：装在 React 挂载之后
+// 会有一小段时间窗口，用户在这段时间右键仍然会弹出 WebView2 的菜单。
+suppressContextMenu();
 
 bindEditHandler(
   hostAvailable

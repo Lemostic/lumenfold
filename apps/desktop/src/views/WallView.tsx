@@ -2,7 +2,9 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowLeft, ArrowRight, Check, FileImage, Flag, Star } from "@phosphor-icons/react";
 import { originalUrlFor, thumbWidth } from "../state/library";
-import { TAG_ANIMATED, hasTag } from "../lib/types";
+import { TileBadge } from "../components/TileBadge";
+import { useElementWidth } from "../lib/useElementWidth";
+import { formatMonthHeading, monthKey } from "../lib/format";
 import { ui, useUi } from "../state/ui";
 import type { DemoAsset } from "../lib/fixtures";
 
@@ -12,7 +14,7 @@ import type { DemoAsset } from "../lib/fixtures";
  * 问题 2:之前的「照片墙」是网格状小图,用来一屏看个大概。
  * 现在改成「中间一张最大化原图 + 下方一条横向缩略图流」:
  * - 主区域是当前照片的原图,保持比例、垂直水平居中
- * - 下面 80px 高的横向流显示当前照片前后各若干张,左右方向键切换
+ * - 下面一条横向流显示当前照片前后各若干张,左右方向键切换
  * - 预加载:进入页面或切换时,并行预加载当前照片前后各 PRELOAD_RADIUS 张原图,
  *   浏览器原生 new Image() 不阻塞主线程,切换时几乎是即时的
  *
@@ -21,12 +23,11 @@ import type { DemoAsset } from "../lib/fixtures";
  */
 
 const PRELOAD_RADIUS = 10;
-const STREAM_HEIGHT = 144;
 const STREAM_GAP = 8;
-const STREAM_THUMB_HEIGHT = 120;
-const STREAM_THUMB_MIN_WIDTH = 72;
-const STREAM_THUMB_MAX_WIDTH = 224;
-const STREAM_THUMB_FALLBACK_WIDTH = 160;
+/** 流条上下各留一格，缩略图不会贴着流条的边。 */
+const STREAM_PADDING = 12;
+/** 月份分隔条的宽度。竖排的月份文字要放得下。 */
+const MONTH_LABEL_WIDTH = 36;
 const STREAM_THUMB_OVERSCAN = 4;
 
 /**
@@ -39,10 +40,10 @@ const STREAM_THUMB_OVERSCAN = 4;
  * 改成宽度跟着照片比例走:方框和照片同形,`object-cover` 既不用裁也不用留边。
  * 上下限是给全景和极端竖幅兜底的,免得一张 1:6 的全景把整条流撑爆。
  */
-function streamThumbWidth(asset: DemoAsset | undefined): number {
-  if (!asset || asset.width <= 0 || asset.height <= 0) return STREAM_THUMB_FALLBACK_WIDTH;
-  const scaled = Math.round((STREAM_THUMB_HEIGHT * asset.width) / asset.height);
-  return Math.min(STREAM_THUMB_MAX_WIDTH, Math.max(STREAM_THUMB_MIN_WIDTH, scaled));
+function streamThumbWidth(asset: DemoAsset | undefined, height: number): number {
+  if (!asset || asset.width <= 0 || asset.height <= 0) return Math.round(height * 1.33);
+  const scaled = Math.round((height * asset.width) / asset.height);
+  return Math.min(Math.round(height * 1.9), Math.max(Math.round(height * 0.6), scaled));
 }
 
 /**
@@ -85,8 +86,6 @@ function preloadRange(center: number, total: number): number[] {
 
 interface WallViewProps {
   assets: DemoAsset[];
-  width: number;
-  height: number;
   emptyState: React.ReactNode;
   onEndReached?(): void;
   /**
@@ -96,15 +95,37 @@ interface WallViewProps {
   onActivate?(asset: DemoAsset): void;
 }
 
-export function WallView({ assets, width, height, emptyState, onEndReached, onActivate }: WallViewProps) {
+/**
+ * 流条里的一项。开启按月份分组时，月份分隔条也是流里的一种「项」，
+ * 和缩略图排在同一条横向序列里。
+ */
+type StreamEntry =
+  | { kind: "month"; id: string; label: string }
+  | { kind: "item"; id: string; asset: DemoAsset; index: number };
+
+export function WallView({ assets, emptyState, onEndReached, onActivate }: WallViewProps) {
   const selected = useUi((s) => s.selected);
   const cursorId = useUi((s) => s.cursorId);
   const markMode = useUi((s) => s.markMode);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  /** 工具栏「格子」滑块的值：流条里缩略图的高度。 */
+  const wallCell = useUi((s) => s.wallCell);
+  /** 工具栏「按月份分组」开关的值。 */
+  const wallGroups = useUi((s) => s.wallGroups);
+  /**
+   * 舞台自己量自己。
+   *
+   * 外层量到的是父盒子的宽度，里面还要减掉滚动条；照片墙的主图区是按可用
+   * 宽度算出来再摆正的，差出的那十几像素会让照片偏出中心或者多出一条
+   * 横向滚动条。
+   */
+  const { ref, inner, width, height } = useElementWidth<HTMLDivElement>();
   const streamScrollRef = useRef<HTMLDivElement>(null);
 
+  const thumbHeight = wallCell;
+  const streamHeight = thumbHeight + STREAM_PADDING * 2;
+
   useEffect(() => {
-    scrollRef.current?.focus();
+    inner.current?.focus();
   }, []);
 
   // 主体下标:优先取光标,光标不在集合里就退回第一条。
@@ -130,7 +151,38 @@ export function WallView({ assets, width, height, emptyState, onEndReached, onAc
     }
   }, [assets, centerIndex]);
 
-  // 切换到当前主体后,横向流里把当前项滚到视野正中。
+  /**
+   * 流里有哪些项。
+   *
+   * 按月份分组开启时，月份变化的地方插一条分隔条。分隔条和缩略图排在
+   * 同一条序列里，所以横向滚动、居中当前项这些逻辑对两者是同一套。
+   */
+  const entries = useMemo<StreamEntry[]>(() => {
+    const out: StreamEntry[] = [];
+    let currentMonth = "";
+    assets.forEach((asset, index) => {
+      if (wallGroups) {
+        const key = monthKey(asset.takenAt);
+        if (key !== currentMonth) {
+          currentMonth = key;
+          out.push({
+            kind: "month",
+            id: `month-${key}`,
+            label: asset.takenAt === null ? "未知时间" : formatMonthHeading(asset.takenAt),
+          });
+        }
+      }
+      out.push({ kind: "item", id: asset.id, asset, index });
+    });
+    return out;
+  }, [assets, wallGroups]);
+
+  /**
+   * 切换到当前主体后,横向流里把当前项滚到视野正中。
+   *
+   * 分组开启时流里还夹着月份分隔条,所以定位靠 `data-stream-index`
+   * 这个属性(照片在全集里的序号),而不是流里的第几项。
+   */
   useEffect(() => {
     const el = streamScrollRef.current;
     if (!el) return;
@@ -139,7 +191,7 @@ export function WallView({ assets, width, height, emptyState, onEndReached, onAc
     const targetCenter = target.offsetLeft + target.offsetWidth / 2;
     const elCenter = el.clientWidth / 2;
     el.scrollTo({ left: targetCenter - elCenter, behavior: "smooth" });
-  }, [centerIndex]);
+  }, [centerIndex, entries]);
 
   const move = useCallback(
     (delta: number) => {
@@ -193,11 +245,11 @@ export function WallView({ assets, width, height, emptyState, onEndReached, onAc
   if (assets.length === 0) return <>{emptyState}</>;
 
   // 主区域高度:总高度减去横向流条。
-  const mainHeight = Math.max(0, height - STREAM_HEIGHT);
+  const mainHeight = Math.max(0, height - streamHeight);
 
   return (
     <div
-      ref={scrollRef}
+      ref={ref}
       role="grid"
       aria-label="照片墙"
       aria-rowcount={assets.length}
@@ -220,11 +272,15 @@ export function WallView({ assets, width, height, emptyState, onEndReached, onAc
           asset={center ?? null}
           width={width}
           height={mainHeight}
+          index={centerIndex}
+          total={assets.length}
           onActivate={center && onActivate ? () => onActivate(center) : undefined}
         />
 
         <Stream
-          assets={assets}
+          entries={entries}
+          total={assets.length}
+          thumbHeight={thumbHeight}
           centerIndex={centerIndex}
           selected={selected}
           markMode={markMode}
@@ -251,10 +307,13 @@ interface MainStageProps {
   asset: DemoAsset | null;
   width: number;
   height: number;
+  /** 当前这张在全集里的位置，用来显示「第几张 / 共几张」。 */
+  index: number;
+  total: number;
   onActivate?(): void;
 }
 
-function MainStage({ asset, width, height, onActivate }: MainStageProps) {
+function MainStage({ asset, width, height, index, total, onActivate }: MainStageProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const [decodeFailed, setDecodeFailed] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -317,8 +376,12 @@ function MainStage({ asset, width, height, onActivate }: MainStageProps) {
               {asset.width} × {asset.height}
             </p>
           </div>
+          {/*
+            第几张 / 共几张。在视图里直接说出来，用户随时知道下一张要去哪，
+            也知道这一批还剩多少——不然就只能一直按方向键试。
+          */}
           <p className="tabular shrink-0 text-2xs opacity-80">
-            {/* 在视图里直接展示「第几张 / 共几张」,让用户随时知道下一张要去哪 */}
+            {index + 1} / {total}
           </p>
         </div>
       ) : null}
@@ -327,20 +390,16 @@ function MainStage({ asset, width, height, onActivate }: MainStageProps) {
         动图角标。主区域显示的是解码后的第一帧，没有这个提示的话
         用户会以为这张照片本来就是静止的。
       */}
-      {asset && hasTag(asset.tags, TAG_ANIMATED) ? (
-        <span
-          aria-hidden="true"
-          className="absolute top-3 right-3 rounded-xs bg-black/65 px-1.5 py-0.5 text-2xs font-medium text-white"
-        >
-          动图
-        </span>
-      ) : null}
+      {asset ? <TileBadge asset={asset} offset="md" /> : null}
     </div>
   );
 }
 
 interface StreamProps {
-  assets: DemoAsset[];
+  entries: StreamEntry[];
+  /** 照片总数。流里还夹着月份分隔条，所以它不等于流的长度。 */
+  total: number;
+  thumbHeight: number;
   centerIndex: number;
   selected: ReadonlySet<string>;
   markMode: boolean;
@@ -349,15 +408,41 @@ interface StreamProps {
   scrollRef: React.RefObject<HTMLDivElement>;
 }
 
-function Stream({ assets, centerIndex, selected, markMode, onSelect, onJump, scrollRef }: StreamProps) {
+function Stream({
+  entries,
+  total,
+  thumbHeight,
+  centerIndex,
+  selected,
+  markMode,
+  onSelect,
+  onJump,
+  scrollRef,
+}: StreamProps) {
+  /**
+   * 宽度是缩略图比例的纯函数，所以估算值就是精确值，不需要 measureElement 回测 DOM。
+   */
+  const estimateSize = useCallback(
+    (index: number) => {
+      const entry = entries[index];
+      if (!entry) return thumbHeight + STREAM_GAP;
+      if (entry.kind === "month") return MONTH_LABEL_WIDTH + STREAM_GAP;
+      return streamThumbWidth(entry.asset, thumbHeight) + STREAM_GAP;
+    },
+    [entries, thumbHeight],
+  );
+
+  /**
+   * 键必须是这一项自己的身份：同一个位置换了照片、或者开关了分组，
+   * 偏移量都得重算。函数身份跟着 `entries` 走，虚拟列表据此重排。
+   */
+  const getItemKey = useCallback((index: number) => entries[index]?.id ?? index, [entries]);
+
   const virtualizer = useVirtualizer({
-    count: assets.length,
+    count: entries.length,
     getScrollElement: () => scrollRef.current,
-    // 宽度是 asset 的纯函数,所以估算值就是精确值,不需要 measureElement 回测 DOM。
-    estimateSize: (index) => streamThumbWidth(assets[index]) + STREAM_GAP,
-    // 尺寸按 key 缓存(@tanstack 的 itemSizeCache 就是拿 getItemKey 当键),
-    // 同一个位置换了照片必须重新取尺寸,否则滚动偏移会按上一批照片算。
-    getItemKey: (index) => assets[index]?.id ?? index,
+    estimateSize,
+    getItemKey,
     horizontal: true,
     overscan: STREAM_THUMB_OVERSCAN,
   });
@@ -365,7 +450,10 @@ function Stream({ assets, centerIndex, selected, markMode, onSelect, onJump, scr
   const items = virtualizer.getVirtualItems();
 
   return (
-    <div className="relative shrink-0 border-t border-line bg-surface" style={{ height: STREAM_HEIGHT }}>
+    <div
+      className="relative shrink-0 border-t border-line bg-surface"
+      style={{ height: thumbHeight + STREAM_PADDING * 2 }}
+    >
       <button
         type="button"
         aria-label="上一张"
@@ -379,7 +467,7 @@ function Stream({ assets, centerIndex, selected, markMode, onSelect, onJump, scr
         type="button"
         aria-label="下一张"
         title="下一张(→)"
-        onClick={() => onJump(Math.min(assets.length - 1, centerIndex + 1))}
+        onClick={() => onJump(Math.min(total - 1, centerIndex + 1))}
         className="absolute top-1/2 right-2 z-10 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full bg-popover text-ink shadow-pop transition-colors hover:text-accent"
       >
         <ArrowRight size={14} />
@@ -391,19 +479,37 @@ function Stream({ assets, centerIndex, selected, markMode, onSelect, onJump, scr
       >
         <div className="relative h-full" style={{ width: virtualizer.getTotalSize() }}>
           {items.map((virtualItem) => {
-            const asset = assets[virtualItem.index];
-            if (!asset) return null;
+            const entry = entries[virtualItem.index];
+            if (!entry) return null;
+            if (entry.kind === "month") {
+              return (
+                <div
+                  key={entry.id}
+                  aria-hidden="true"
+                  style={{ transform: `translateX(${virtualItem.start}px)` }}
+                  className="absolute top-0 left-0 flex h-full items-center"
+                >
+                  <span
+                    className="flex items-center border-l border-line pl-1.5 text-2xs tracking-wide text-ink-3"
+                    style={{ writingMode: "vertical-rl", height: thumbHeight }}
+                  >
+                    {entry.label}
+                  </span>
+                </div>
+              );
+            }
             return (
               <StreamThumb
-                key={asset.id}
-                asset={asset}
-                index={virtualItem.index}
+                key={entry.id}
+                asset={entry.asset}
+                index={entry.index}
                 offset={virtualItem.start}
-                width={streamThumbWidth(asset)}
-                isCenter={virtualItem.index === centerIndex}
-                isSelected={selected.has(asset.id)}
+                width={streamThumbWidth(entry.asset, thumbHeight)}
+                height={thumbHeight}
+                isCenter={entry.index === centerIndex}
+                isSelected={selected.has(entry.asset.id)}
                 markMode={markMode}
-                onClick={(additive) => onSelect(asset.id, additive)}
+                onClick={(additive) => onSelect(entry.asset.id, additive)}
               />
             );
           })}
@@ -418,6 +524,7 @@ interface StreamThumbProps {
   index: number;
   offset: number;
   width: number;
+  height: number;
   isCenter: boolean;
   isSelected: boolean;
   markMode: boolean;
@@ -429,6 +536,7 @@ const StreamThumb = memo(function StreamThumb({
   index,
   offset,
   width,
+  height,
   isCenter,
   isSelected,
   markMode,
@@ -445,26 +553,25 @@ const StreamThumb = memo(function StreamThumb({
       aria-current={isCenter ? "true" : undefined}
       aria-label={`${asset.fileName}${isCenter ? ",当前" : ""}`}
       data-stream-index={index}
+      // 「当前这张」和「已选中」共用同一条琥珀环：流条里两种状态经常不是同一张
+      // （方向键只移动光标、不动选区），分开画两套环会让流条出现两种互相打架的强调色。
+      // 光标另由 aria-current 表达，键盘与读屏读到的仍然是两个概念。
+      data-selected={isSelected || isCenter ? "true" : "false"}
+      // 当前项比选中项多一档外发光，靠这条单独声明；
+      // 规则写在 app.css 里、排在 [data-selected] 之后，所以叠加时以它为准。
+      data-center={isCenter ? "true" : undefined}
       onClick={(event) => {
         event.stopPropagation();
         onClick(event.shiftKey || event.ctrlKey || event.metaKey);
       }}
-      className={[
-        // 垂直居中只走下面那一个 `transform`。这里**不能**再写 Tailwind 的
-        // `-translate-y-1/2`:v4 把它编译成 `translate` 属性,和行内的
-        // `transform` 是两个属性、会叠加,于是整块被推高了一个自身高度,
-        // 上半张被流条的 `overflow-y-hidden` 裁掉——「上方被截断了」就是它。
-        "group absolute top-1/2 shrink-0 overflow-hidden rounded-xs bg-sunken",
-        "transition-shadow duration-(--lf-duration-fast) ease-(--lf-ease)",
-        isCenter
-          ? "shadow-[0_0_0_2px_var(--lf-accent),0_2px_8px_var(--lf-accent-glow)]"
-          : isSelected
-            ? "shadow-[0_0_0_2px_var(--lf-accent)]"
-            : "shadow-[0_0_0_1px_var(--lf-border)] hover:shadow-[0_0_0_1px_var(--lf-border-strong)]",
-      ].join(" ")}
+      // 垂直居中只走 style 里那一个 `transform`。这里**不能**再写 Tailwind 的
+      // `-translate-y-1/2`:v4 把它编译成 `translate` 属性,和行内的
+      // `transform` 是两个属性、会叠加,于是整块被推高了一个自身高度,
+      // 上半张被流条的 `overflow-y-hidden` 裁掉——「上方被截断了」就是它。
+      className="lf-tile group absolute top-1/2 shrink-0 overflow-hidden rounded-xs bg-sunken"
       style={{
         width,
-        height: STREAM_THUMB_HEIGHT,
+        height,
         transform: `translate(${offset}px, -50%)`,
         contain: "layout paint style",
       }}
@@ -490,21 +597,21 @@ const StreamThumb = memo(function StreamThumb({
       {markMode && isSelected ? (
         <span
           aria-hidden="true"
-          className="absolute top-0.5 right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-accent text-accent-ink"
+          className="lf-tile-badge absolute top-0.5 right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-accent text-accent-ink"
         >
           <Check size={9} weight="bold" />
         </span>
       ) : null}
 
-      {!isSelected && asset.flagged ? (
-        <span aria-hidden="true" className="absolute top-0.5 left-0.5 text-accent">
-          <Flag size={10} weight="fill" />
-        </span>
-      ) : null}
-
-      {!isSelected && asset.rating > 0 ? (
-        <span aria-hidden="true" className="absolute top-0.5 left-0.5 text-accent">
-          <Star size={10} weight="fill" />
+      {/*
+        旗标和星级共用左上角。之前它们各自绝对定位在同一个点上，
+        一张照片同时有旗标和评分时，两个图标严丝合缝地叠在一起——
+        只看得到星级，旗标直接消失。用一个 flex 容器并排放。
+      */}
+      {!isSelected && (asset.flagged || asset.rating > 0) ? (
+        <span aria-hidden="true" className="lf-tile-badge absolute top-0.5 left-0.5 flex items-center gap-1 text-accent">
+          {asset.flagged ? <Flag size={10} weight="fill" /> : null}
+          {asset.rating > 0 ? <Star size={10} weight="fill" /> : null}
         </span>
       ) : null}
     </button>

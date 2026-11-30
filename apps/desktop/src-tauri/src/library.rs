@@ -225,6 +225,19 @@ impl LibraryState {
 
     /// Sorts, then pages the current assets.
     pub fn query(&self, query: &AssetQuery) -> Vec<AssetSummary> {
+        self.query_where(query, None)
+    }
+
+    /// [`LibraryState::query`] 带一个**准入集合**：`Some` 时只有 id 在集合里的
+    /// 资产才参与排序与分页。
+    ///
+    /// 人物页的 `personId` 过滤走这一条——人脸索引在另一把锁后面，
+    /// `query` 自己不该知道它，调用方把「这个人出现过的资产 id」算好递进来。
+    pub fn query_where(
+        &self,
+        query: &AssetQuery,
+        allow: Option<&HashSet<String>>,
+    ) -> Vec<AssetSummary> {
         // `bucket` and `person_id` come from the timeline and people views,
         // which have no backing index yet. They are accepted and ignored rather
         // than rejected, so those views can call through before their indexes
@@ -242,6 +255,11 @@ impl LibraryState {
                 None => Vec::new(),
             },
         };
+        // 准入集合同样在排序分页之前：理由与类别筛选相同。
+        if let Some(allow) = allow {
+            positions.retain(|&position| allow.contains(&self.assets[position].id));
+        }
+
         positions.sort_by(|&a, &b| compare(&self.assets, a, b, &query.sort));
 
         positions
@@ -720,6 +738,7 @@ mod tests {
             // 夹具直接标成「已分类」：这些用例关心的是排序/分页/检索，
             // 不想被「还没分类」那条增量重读的规则牵连。
             tags: lumenfold_index::TAG_CLASSIFIED,
+            classifier: lumenfold_index::CLASSIFIER_VERSION,
         }
     }
 

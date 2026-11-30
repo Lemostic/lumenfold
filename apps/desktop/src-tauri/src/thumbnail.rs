@@ -6,7 +6,8 @@
 //! lumen://thumb/<assetId>?w=<pixels>
 //! ```
 //!
-//! Every response is either a real encoded thumbnail or a 404 with a
+//! Every response is either a real encoded thumbnail, a byte range of a Live
+//! Photo's motion video (`lumen://motion/<assetId>`), or a 404 with a
 //! `{"kind", "message"}` body matching the IPC error contract. There is no
 //! placeholder image: a tile that cannot be decoded renders as a "无法解码"
 //! tile in the UI, which is a truer answer than a grey box that looks like a
@@ -79,7 +80,13 @@ pub fn register<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
 fn handle<R: Runtime>(app: &AppHandle<R>, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     // The full URI is used rather than just the path: the resource kind sits in
     // the authority position, so `path` alone would lose it.
-    match route(app, &request.uri().to_string()) {
+    let uri = request.uri().to_string();
+    // 实况视频不走 route()：它要回的是字节区间而不是一整张编码好的图，
+    // `Range` 只有在还握着 request 的时候才读得到。
+    if let Ok((ResourceKind::Motion, _, _)) = parse_resource_route(&uri) {
+        return motion_response(app, request);
+    }
+    match route(app, &uri) {
         Ok(thumb) => image_response(thumb),
         Err(error) => error_response(&error),
     }
@@ -89,11 +96,22 @@ fn handle<R: Runtime>(app: &AppHandle<R>, request: &Request<Vec<u8>>) -> Respons
 enum ResourceKind {
     Thumb,
     Full,
+    /// 实况照片里那段和静态图同名的短视频。
+    Motion,
 }
 
-/// Parses both thumbnail and original-image requests. The browser-facing
-/// source is `http://lumen.localhost/...`; Tauri hands the restored
-/// `lumen://localhost/...` URI to this handler.
+/// 单次响应最多回多少字节视频。
+///
+/// `<video>` 会带 `Range: bytes=0-` 来要「剩下的全部」。照字面回就得把整个文件读进
+/// 内存——iCloud 上有一段实况实测 111 MB。回一个合法但有界的 206（带 `Content-Range`）
+/// 之后，浏览器会接着要下一段，于是变成流式下载而不是一次性吞下整段视频。
+const MOTION_CHUNK_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Parses both thumbnail and original-image requests.
+///
+/// The browser-facing source depends on the platform: `http://lumen.localhost/...`
+/// on Windows and Android, `lumen://localhost/...` on Linux and macOS. Tauri hands
+/// this handler the `lumen://localhost/...` shape either way.
 fn parse_resource_route(uri: &str) -> Result<(ResourceKind, String, Option<u32>), LumenError> {
     let (path, query) = match uri.split_once('?') {
         Some((path, query)) => (path, Some(query)),
@@ -114,14 +132,15 @@ fn parse_resource_route(uri: &str) -> Result<(ResourceKind, String, Option<u32>)
     let kind = match segments.next() {
         Some("thumb") => ResourceKind::Thumb,
         Some("full") => ResourceKind::Full,
+        Some("motion") => ResourceKind::Motion,
         Some(other) => {
             return Err(LumenError::unsupported(format!(
-                "unsupported {SCHEME}:// resource {other:?}; expected /thumb or /full"
+                "unsupported {SCHEME}:// resource {other:?}; expected /thumb, /full or /motion"
             )))
         }
         None => {
             return Err(LumenError::unsupported(format!(
-                "unsupported {SCHEME}:// path; expected /thumb/<assetId> or /full/<assetId>"
+                "unsupported {SCHEME}:// path; expected /thumb/<assetId>, /full/<assetId> or /motion/<assetId>"
             )))
         }
     };
@@ -151,15 +170,19 @@ fn parse_resource_route(uri: &str) -> Result<(ResourceKind, String, Option<u32>)
 ///
 /// # 这个 handler 收到的 URL 长什么样
 ///
-/// WebView2 不认识自定义协议，wry 把它们映射到 `http://<协议名>.localhost/`，
-/// 按 `http://lumen.*` 这个过滤器用 `WebResourceRequested` 拦下来，
-/// 再把地址还原成 `lumen://localhost/<path>` 交给本函数。
+/// 两种平台的形状不一样，但到这里都是同一种：
 ///
-/// 注意那个 `localhost` 主机名是**被还原回去的固定前缀**，前端并不需要写它。
-/// 前端真正要写的是 http 源 `http://lumen.localhost/thumb/<id>`：
-/// wry 只对顶层导航做协议改写，子资源（也就是 `<img>`）不经过那一步，
-/// 写成 `lumen://...` 的话 WebView2 判定协议未知，请求根本到不了这里，
-/// 屏幕上只会留下一个破图。之前全库缩略图都是坏图标，根因就在这里。
+/// * Windows / Android：WebView2 不认识自定义协议，wry 把它们映射到
+///   `http://<协议名>.localhost/`，按 `http://lumen.*` 这个过滤器用
+///   `WebResourceRequested` 拦下来，再把地址还原成 `lumen://localhost/<path>`
+///   交给本函数。
+/// * Linux / macOS：WebKitGTK / WKWebView 自己就有自定义协议处理器，
+///   前端直接写 `lumen://localhost/<path>`，请求原样到这里。
+///
+/// 注意那个 `localhost` 主机名是**固定前缀**，前端不必写它。
+/// 前端写哪种形式由 Tauri 注入的 `convertFileSrc` 决定（见
+/// `apps/desktop/src/lib/resourceUrl.ts`）：写错平台时请求根本到不了这里，
+/// 屏幕上只会留下一个破图。
 ///
 /// 两种形状这里都接受：多一层兼容的代价只是一行判断，
 /// 而少一层的代价是整库缩略图不可用。
@@ -564,6 +587,129 @@ fn image_response(thumb: CachedThumb) -> Response<Vec<u8>> {
         .header(header::CONTENT_LENGTH, length)
         .body(thumb.bytes.as_ref().clone())
         .expect("thumbnail response is well formed")
+}
+
+/// 实况照片里那段视频的字节区间响应。
+///
+/// # 为什么必须支持 Range
+///
+/// `<video>` 不会傻等整个文件下完：它会带 `Range: bytes=0-` 先要一段，拿到 206 之后
+/// 再继续要。只回一个不带 `Content-Range` 的 200 全量响应，浏览器要么等全部下完才
+/// 出第一帧（iCloud 上有 111 MB 的实况，那就是等云端），要么直接放弃。
+///
+/// 开口区间（`bytes=0-`）在这里被夹到 [`MOTION_CHUNK_BYTES`]：这是一个**合法**的
+/// 206，`Content-Range` 如实写明只回了一段，浏览器会接着要下一段——于是变成流式。
+/// 这比「把 111 MB 一次性读进内存」便宜两个数量级。
+fn motion_response<R: Runtime>(app: &AppHandle<R>, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let asset_id = match parse_resource_route(&request.uri().to_string()) {
+        Ok((ResourceKind::Motion, asset_id, _)) => asset_id,
+        Ok(_) | Err(_) => {
+            return error_response(&LumenError::unsupported("not a motion resource"));
+        }
+    };
+
+    let still_path = {
+        let state = app.state::<SharedLibrary>();
+        let guard = state.lock().expect("library state poisoned");
+        let Some(position) = guard.index.get(&asset_id) else {
+            return error_response(&LumenError::io("unknown asset id"));
+        };
+        guard.assets[*position].path.clone()
+    };
+
+    // 这一步也是「它到底是不是实况」的答案。索引里那位是在扫描时判的，
+    // 而扫描之后用户可能把配对的视频删了或者移走了——所以这里再确认一次，
+    // 免得给前端一个 404 的 src 然后让它显示一个永远转圈的播放器。
+    let Some(video_path) = lumenfold_index::motion_video_for(&still_path) else {
+        return error_response(&LumenError::not_indexed("这段实况的视频已经不在原来的位置了"));
+    };
+
+    let metadata = match std::fs::metadata(&video_path) {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            // iCloud 占位符没下载下来时 open 会失败，错误文本里带着「云同步」。
+            // 那不是解码失败，是文件还没到本机，界面要说的话也得说这一句。
+            return error_response(&LumenError::io(format!(
+                "实况视频读不到（可能还没从 iCloud 下载到本机）：{error}"
+            )));
+        }
+    };
+    let total = metadata.len();
+
+    let mut file = match std::fs::File::open(&video_path) {
+        Ok(file) => file,
+        Err(error) => {
+            return error_response(&LumenError::io(format!("实况视频打不开：{error}")));
+        }
+    };
+
+    let requested = request
+        .headers()
+        .get(header::RANGE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("bytes="))
+        .and_then(|spec| {
+            let (start, end) = spec.split_once('-')?;
+            let start: u64 = start.trim().parse().ok()?;
+            let end: Option<u64> = end.trim().parse().ok();
+            Some((start, end))
+        });
+
+    let content_type = match video_path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("mov") => "video/quicktime",
+        _ => "video/mp4",
+    };
+
+    let (start, length, partial) = match requested {
+        Some((start, _)) if start < total => {
+            // 开口区间也夹长度：`bytes=0-` 的字面意思是「剩下的全部」。
+            let wanted = requested
+                .and_then(|(_, end)| end)
+                .map(|end| end.saturating_sub(start) + 1)
+                .unwrap_or(MOTION_CHUNK_BYTES)
+                .min(MOTION_CHUNK_BYTES)
+                .min(total - start);
+            (start, wanted, true)
+        }
+        _ => (0, MOTION_CHUNK_BYTES.min(total), false),
+    };
+
+    use std::io::{Read, Seek, SeekFrom};
+    if file.seek(SeekFrom::Start(start)).is_err() {
+        return error_response(&LumenError::io("实况视频无法定位"));
+    }
+    let mut body = vec![0u8; length as usize];
+    if file.read_exact(&mut body).is_err() {
+        return error_response(&LumenError::io("实况视频读取中断"));
+    }
+
+    let mut builder = Response::builder()
+        .header(header::CONTENT_TYPE, content_type)
+        // 实况视频不会在界面存活期间被改写，但浏览器会拿它当可缓存资源反复用
+        // （来回翻页），所以让它留在磁盘缓存里而不是每次都问一遍云端。
+        .header(header::CACHE_CONTROL, "public, max-age=3600")
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, body.len());
+
+    builder = if partial {
+        builder
+            .status(StatusCode::PARTIAL_CONTENT)
+            .header(
+                header::CONTENT_RANGE,
+                format!("bytes {}-{}/{}", start, start + length - 1, total),
+            )
+    } else {
+        builder.status(StatusCode::OK)
+    };
+
+    builder
+        .body(body)
+        .unwrap_or_else(|_| error_response(&LumenError::io("实况视频响应构造失败")))
 }
 
 /// A 404 carrying the same `{kind, message}` shape the IPC errors use, so the

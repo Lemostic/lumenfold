@@ -73,10 +73,71 @@ pub struct EnhanceProgress {
     pub provider: String,
 }
 
+/// 一次增强运行的实时进度。
+///
+/// 以前进度是模块级的几个全局原子——那时同一时刻确实只有一次增强，全局槽位够用。
+/// 独立增强任务进来之后这个假设失效了：两个任务排队等同一个推理会话，共用一个
+/// 计数器会把 A 的瓦片算到 B 头上。所以进度变成了一个普通对象，谁启动这次增强
+/// 谁就持有一个自己的；全局槽位（{@link global_progress}）只留给 `edit_image`
+/// 那条「保存时顺带增强」的老路，`enhance_progress` 命令的语义不变。
+#[derive(Debug)]
+pub struct Progress {
+    done: AtomicU32,
+    total: AtomicU32,
+    cancelled: AtomicBool,
+}
+
+impl Progress {
+    pub const fn new() -> Self {
+        Self {
+            done: AtomicU32::new(0),
+            total: AtomicU32::new(0),
+            cancelled: AtomicBool::new(false),
+        }
+    }
+
+    /// 一轮增强开始：清零计数、记录总瓦片数、撤掉遗留的取消请求。
+    fn begin(&self, total: u32) {
+        self.done.store(0, Ordering::Relaxed);
+        self.total.store(total, Ordering::Relaxed);
+        self.cancelled.store(false, Ordering::Relaxed);
+    }
+
+    /// 一块瓦片跑完了。
+    fn advance(&self) {
+        self.done.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn done(&self) -> u32 {
+        self.done.load(Ordering::Relaxed)
+    }
+
+    pub fn total(&self) -> u32 {
+        self.total.load(Ordering::Relaxed)
+    }
+
+    /// 请这次增强停下来。正在跑的那块瓦片会跑完，然后在下一块之前退出。
+    pub fn request_cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+}
+
+static GLOBAL_PROGRESS: Progress = Progress::new();
+
+/// `edit_image`「保存时顺带增强」用的全局进度槽。
+///
+/// 独立增强任务不在这里——它们各自的 `Progress` 挂在 `enhance_tasks` 的任务上，
+/// 瓦片计数跟着 `enhancement_tasks` 的轮询走。
+pub fn global_progress() -> &'static Progress {
+    &GLOBAL_PROGRESS
+}
+
+/// 推理是否正在进行。引擎锁把并发任务串成了一列，这个标志说的就是「此刻有人占着」。
 static RUNNING: AtomicBool = AtomicBool::new(false);
-static DONE: AtomicU32 = AtomicU32::new(0);
-static TOTAL: AtomicU32 = AtomicU32::new(0);
-static CANCELLED: AtomicBool = AtomicBool::new(false);
 static PROVIDER: AtomicU8 = AtomicU8::new(PROVIDER_UNLOADED);
 
 struct Engine {
@@ -134,9 +195,9 @@ pub fn install_runtime_path<R: tauri::Runtime>(
 pub fn snapshot() -> EnhanceProgress {
     EnhanceProgress {
         running: RUNNING.load(Ordering::Relaxed),
-        done: DONE.load(Ordering::Relaxed),
-        total: TOTAL.load(Ordering::Relaxed),
-        cancelled: CANCELLED.load(Ordering::Relaxed),
+        done: GLOBAL_PROGRESS.done(),
+        total: GLOBAL_PROGRESS.total(),
+        cancelled: GLOBAL_PROGRESS.is_cancelled(),
         provider: match PROVIDER.load(Ordering::Relaxed) {
             PROVIDER_DIRECTML => "directml".to_string(),
             PROVIDER_CPU => "cpu".to_string(),
@@ -145,9 +206,12 @@ pub fn snapshot() -> EnhanceProgress {
     }
 }
 
-/// 请当前那次增强停下来。已经在跑的那一块瓦片会跑完，然后干净地返回。
+/// 请当前那次增强停下来。已经在跑的那块瓦片会跑完，然后干净地返回。
+///
+/// 只对全局槽位生效——`edit_image` 路径的取消。独立增强任务的取消按任务 id 走
+/// `enhance_tasks::cancel`，不该被这里顺手殃及。
 pub fn request_cancel() {
-    CANCELLED.store(true, Ordering::Relaxed);
+    GLOBAL_PROGRESS.request_cancel();
 }
 
 /// 跑完（无论成功、失败还是取消）都要把 running 落回去，否则界面会永远显示「进行中」。
@@ -221,7 +285,9 @@ fn fill_tile(source: &RgbImage, x0: u32, y0: u32, tw: u32, th: u32, out: &mut Ve
 }
 
 /// 增强一张照片，返回**同尺寸**的结果。
-pub fn enhance(source: &RgbImage, model: &Path) -> Result<RgbImage, LumenError> {
+///
+/// `progress` 由调用方持有：`edit_image` 传全局槽位，独立任务传自己的那份。
+pub fn enhance(source: &RgbImage, model: &Path, progress: &Progress) -> Result<RgbImage, LumenError> {
     let (width, height) = source.dimensions();
     if width == 0 || height == 0 {
         return Err(LumenError::unsupported("这张照片没有可用的像素尺寸"));
@@ -232,9 +298,7 @@ pub fn enhance(source: &RgbImage, model: &Path) -> Result<RgbImage, LumenError> 
     let cols = padded_w.div_ceil(TILE);
     let rows = padded_h.div_ceil(TILE);
 
-    DONE.store(0, Ordering::Relaxed);
-    TOTAL.store(cols * rows, Ordering::Relaxed);
-    CANCELLED.store(false, Ordering::Relaxed);
+    progress.begin(cols * rows);
     RUNNING.store(true, Ordering::Relaxed);
     let _running = RunningGuard;
 
@@ -254,7 +318,7 @@ pub fn enhance(source: &RgbImage, model: &Path) -> Result<RgbImage, LumenError> 
 
     for tile_y in 0..rows {
         for tile_x in 0..cols {
-            if CANCELLED.load(Ordering::Relaxed) {
+            if progress.is_cancelled() {
                 return Err(LumenError::io("画质增强已取消"));
             }
 
@@ -297,7 +361,7 @@ pub fn enhance(source: &RgbImage, model: &Path) -> Result<RgbImage, LumenError> 
                 }
             }
 
-            DONE.fetch_add(1, Ordering::Relaxed);
+            progress.advance();
         }
     }
 
@@ -383,11 +447,40 @@ mod tests {
     /// 取消请求要能被进度快照看见——否则界面上的「取消增强」是一个没有回音的按钮。
     #[test]
     fn cancel_requests_show_up_in_the_snapshot() {
-        CANCELLED.store(false, Ordering::Relaxed);
+        GLOBAL_PROGRESS.cancelled.store(false, Ordering::Relaxed);
         assert!(!snapshot().cancelled);
         request_cancel();
         assert!(snapshot().cancelled);
-        CANCELLED.store(false, Ordering::Relaxed);
+        GLOBAL_PROGRESS.cancelled.store(false, Ordering::Relaxed);
+    }
+
+    /// 并行任务的进度互不干扰——这是 Progress 从全局原子变成普通对象的全部理由。
+    ///
+    /// 两个独立任务排队等同一个推理会话时，共用一个计数器会把 A 的瓦片算到 B
+    /// 头上，界面上的进度条就会忽进忽退。按次持有的 Progress 不可能有这个问题，
+    /// 这条用例把它钉住。
+    #[test]
+    fn concurrent_runs_track_progress_and_cancel_separately() {
+        let a = Progress::new();
+        let b = Progress::new();
+        a.begin(4);
+        b.begin(2);
+        a.advance();
+        a.advance();
+
+        assert_eq!(a.done(), 2);
+        assert_eq!(a.total(), 4);
+        assert_eq!(b.done(), 0, "另一个任务的瓦片不能算到这一份头上");
+        assert_eq!(b.total(), 2);
+
+        a.request_cancel();
+        assert!(a.is_cancelled());
+        assert!(!b.is_cancelled(), "取消必须按次生效，不能殃及排队的任务");
+
+        // begin 只清自己那一份：给 b 重新开一轮，a 的取消请求不该被抹掉。
+        b.begin(2);
+        assert!(a.is_cancelled(), "begin 只清调用方自己的取消标记");
+        assert!(!b.is_cancelled());
     }
 
     /// 真机端到端：用真实模型和真实照片跑一遍本模块的 `enhance`。
@@ -420,7 +513,8 @@ mod tests {
         let small = image::imageops::crop_imm(&source, 0, 0, 512, 384).to_image();
 
         let started = std::time::Instant::now();
-        let out = enhance(&small, &model).expect("enhance");
+        let progress = Progress::new();
+        let out = enhance(&small, &model, &progress).expect("enhance");
         let elapsed = started.elapsed();
 
         eprintln!(
@@ -429,7 +523,7 @@ mod tests {
             small.height(),
             elapsed.as_secs_f64(),
             snapshot().provider,
-            snapshot().total
+            progress.total()
         );
 
         assert_eq!(

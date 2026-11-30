@@ -231,12 +231,9 @@ const WallCell = memo(function WallCell({
       aria-label={`${asset.fileName}${asset.rating > 0 ? `,${asset.rating} 星` : ""}${isSelected ? ",已标记" : ""}`}
       tabIndex={-1}
       onClick={onActivate}
+      data-selected={isSelected ? "true" : "false"}
       className={[
-        "group relative block shrink-0 overflow-hidden rounded-xs bg-sunken text-left",
-        "transition-shadow duration-(--lf-duration-fast) ease-(--lf-ease)",
-        isSelected
-          ? "shadow-[0_0_0_2px_var(--lf-accent)]"
-          : "shadow-[0_0_0_1px_var(--lf-border)]",
+        "lf-tile group relative block shrink-0 overflow-hidden rounded-xs bg-sunken text-left",
         isCursor ? "outline-2 outline-offset-1 outline-(--lf-focus)" : "outline-none",
       ].join(" ")}
       style={{ width: cell }}
@@ -261,21 +258,21 @@ const WallCell = memo(function WallCell({
         {markMode && isSelected ? (
           <span
             aria-hidden="true"
-            className="absolute top-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-accent-ink"
+            className="lf-tile-badge absolute top-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-accent-ink"
           >
             <Check size={10} weight="bold" />
           </span>
         ) : null}
 
-        {!isSelected && asset.flagged ? (
-          <span aria-hidden="true" className="absolute top-1.5 left-1.5 text-accent">
-            <Flag size={12} weight="fill" />
-          </span>
-        ) : null}
-
-        {!isSelected && asset.rating > 0 ? (
-          <span aria-hidden="true" className="absolute top-1.5 left-1.5 text-accent">
-            <Star size={12} weight="fill" />
+        {/*
+          旗标和星级共用左上角。之前它们各自绝对定位在同一个点上，
+          一张照片同时有旗标和评分时，两个图标严丝合缝地叠在一起——
+          只看得到星级，旗标直接消失。用一个 flex 容器并排放。
+        */}
+        {!isSelected && (asset.flagged || asset.rating > 0) ? (
+          <span aria-hidden="true" className="lf-tile-badge absolute top-1.5 left-1.5 flex items-center gap-1 text-accent">
+            {asset.flagged ? <Flag size={12} weight="fill" /> : null}
+            {asset.rating > 0 ? <Star size={12} weight="fill" /> : null}
           </span>
         ) : null}
 

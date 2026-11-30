@@ -2,11 +2,12 @@
 //!
 //! The library commands are backed by a real scan: `open_library` points the
 //! app at a folder, a background walk fills the state, and `library_stats` /
-//! `query_assets` / `asset_metadata` read it. Commands that still have no
-//! implementation behind them (people clustering) fail with
-//! [`LumenError::NotIndexed`] rather than returning empty results, so the UI can
-//! tell "nothing indexed yet" apart from "no matches". The model registry and
-//! its downloader live in [`crate::models`], and those are implemented.
+//! `query_assets` / `asset_metadata` read it. Commands for a subsystem live in
+//! that subsystem's module (`crate::models` for the model registry,
+//! `crate::faces` for people). Semantic search is the one surface still without
+//! an implementation behind it and fails with [`LumenError::NotIndexed`]
+//! rather than returning empty results, so the UI can tell "nothing indexed
+//! yet" apart from "no matches".
 
 use std::path::PathBuf;
 use std::io::Cursor;
@@ -18,7 +19,7 @@ use crate::library::{self, SharedLibrary};
 use crate::discover::DiscoveryReport;
 use crate::types::{
     AppInfo, AssetMetadata, AssetQuery, AssetSummary, AssetTagCount, BatchReport, BatchRequest,
-    LibraryStats, EditMode, EditRequest, PersonSummary, SearchRequest, SearchResult,
+    LibraryStats, EditMode, EditRequest, SearchRequest, SearchResult,
 };
 
 /// Version of the command surface. Bump on any breaking signature change.
@@ -300,16 +301,28 @@ fn resolve_entries(
 /// Pages through indexed assets.
 #[tauri::command]
 pub async fn query_assets(
+    app: AppHandle<tauri::Wry>,
     state: State<'_, SharedLibrary>,
     query: AssetQuery,
 ) -> Result<Vec<AssetSummary>, LumenError> {
+    // 人物过滤的准入集合在人脸索引那把锁后面算。必须**先**拿人脸锁、放掉，
+    // 再拿图库锁：`list_people` 的顺序是 faces → library，这里要是反过来
+    // （library → faces），两个命令并发就是一次教科书式的 ABBA 死锁。
+    let allow = match &query.person_id {
+        None => None,
+        Some(person_id) => {
+            let faces = app.state::<crate::faces::SharedFaces>();
+            let store = faces.lock().expect("face state poisoned");
+            Some(store.assets_of(person_id))
+        }
+    };
     let guard = state.lock().expect("library state poisoned");
     if guard.roots.is_empty() {
         return Err(LumenError::no_library(
             "no library folder is open; call open_library first",
         ));
     }
-    Ok(guard.query(&query))
+    Ok(guard.query_where(&query, allow.as_ref()))
 }
 
 /// Reads capture metadata for one asset, for the inspector panel.
@@ -381,9 +394,10 @@ pub async fn edit_image(
         }
         let rgb = image.to_rgb8();
         // 推理要几分钟，绝不能占着异步运行时的线程：那会让同期的其它命令
-        // 一起排队，界面看起来就是卡死。
+        // 一起排队，界面看起来就是卡死。进度走全局槽位——前端在保存期间
+        // 轮询的 `enhance_progress` 读的就是它；独立增强任务有自己的份。
         let enhanced = tauri::async_runtime::spawn_blocking(move || {
-            crate::enhance::enhance(&rgb, &model)
+            crate::enhance::enhance(&rgb, &model, crate::enhance::global_progress())
         })
         .await
         .map_err(|err| LumenError::io(format!("增强任务异常结束: {err}")))??;
@@ -457,13 +471,8 @@ pub async fn cancel_enhance() {
     crate::enhance::request_cancel();
 }
 
-/// Lists clustered people. Requires a built index.
-#[tauri::command]
-pub async fn list_people() -> Result<Vec<PersonSummary>, LumenError> {
-    Err(LumenError::not_indexed(
-        "no library index yet; people become available once indexing is implemented",
-    ))
-}
+// 人物相关的命令（`list_people` / `start_face_analysis` / …）在 `crate::faces`，
+// 与模型命令放在 `crate::models` 是同一个道理：模块拥有自己的命令面。
 
 /// 每个类别当前有多少张照片。
 ///

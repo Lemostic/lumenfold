@@ -72,7 +72,12 @@ export function AppShell() {
             ) : null
           ) : null}
           <div className="min-h-0 flex-1 overflow-hidden">
-            {stats.status === "loading" ? (
+            {/* 增强任务排在图库那几道门之外：任务属于宿主的后台队列，和「当前有没有
+                打开图库」无关。之前它被关在 hasLibrary 里面，换过图库或者正在建索引
+                的时候，这一页连同已经跑完的历史一起消失。 */}
+            {view === "enhancement-tasks" ? (
+              <EnhancementTasksView />
+            ) : stats.status === "loading" ? (
               <BusyState label="正在打开图库" detail="读取宿主状态与索引计数。" />
             ) : stats.status === "error" ? (
               // 读不到状态和没有库是两回事。这里如实报故障，
@@ -100,7 +105,6 @@ export function AppShell() {
                 {view === "timeline" ? <TimelineView /> : null}
                 {view === "people" ? <PeopleView /> : null}
                 {view === "settings" ? <SettingsView /> : null}
-                 {view === "enhancement-tasks" ? <EnhancementTasksView /> : null}
               </>
             )}
           </div>

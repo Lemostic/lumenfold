@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 interface ElementSize {
   width: number;
@@ -11,13 +11,27 @@ interface ElementSize {
  *
  * 之所以返回 width 和 height 两个值,是因为 WallView 单图大图模式需要按容器高度
  * 计算主图区域的最大尺寸——它在受限的高度下保持宽高比居中。
+ *
+ * 量的是**内容盒**：clientWidth 减掉左右内边距。客户端宽度已经排除了滚动条,
+ * 而外层量到的是父盒子的宽度——两者差出的那十几像素,落到「铺满容器宽度」
+ * 的排版上就是右端越界,或者多出一条横向滚动条。
+ *
+ * 节点用回调 ref 接管,而不是把 ref 对象直接丢给元素：被测节点有可能一开始
+ * 并不在树上(加载中渲染的是骨架屏),而 ref 对象在挂载那一刻是空的,观察器
+ * 就再也建立不起来。回调 ref 让节点出现的那一刻成为重新测量的时机。
  */
 export function useElementWidth<T extends HTMLElement>() {
-  const ref = useRef<T>(null);
+  const inner = useRef<T | null>(null);
+  const [node, setNode] = useState<T | null>(null);
   const [size, setSize] = useState<ElementSize>({ width: 0, height: 0 });
 
+  const ref = useCallback((element: T | null) => {
+    inner.current = element;
+    setNode(element);
+  }, []);
+
   useEffect(() => {
-    const element = ref.current;
+    const element = node;
     if (!element) return;
 
     /**
@@ -28,23 +42,28 @@ export function useElementWidth<T extends HTMLElement>() {
      */
     const round = (value: number) => Math.round(value);
 
-    const apply = (rect: { width: number; height: number }) =>
+    const read = () => {
+      const style = window.getComputedStyle(element);
+      const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+      const padY = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+      return {
+        width: round(element.clientWidth - padX),
+        height: round(element.clientHeight - padY),
+      };
+    };
+
+    const apply = (next: ElementSize) =>
       setSize((prev) => {
-        const next = { width: round(rect.width), height: round(rect.height) };
         if (prev.width === next.width && prev.height === next.height) return prev;
         return next;
       });
 
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (entry) apply(entry.contentRect);
-    });
+    const observer = new ResizeObserver(() => apply(read()));
     observer.observe(element);
-    apply(element.getBoundingClientRect());
+    apply(read());
 
     return () => observer.disconnect();
-  }, []);
+  }, [node]);
 
-  // 同时保留 width 字段,避免下游 .width 解构断裂。
-  return { ref, width: size.width, height: size.height };
+  return { ref, inner, width: size.width, height: size.height };
 }

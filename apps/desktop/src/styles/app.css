@@ -39,7 +39,13 @@
   :focus-visible {
     outline: 2px solid var(--lf-focus);
     outline-offset: 2px;
-    border-radius: var(--lf-radius-xs);
+    /*
+     * 这里以前写了 border-radius: var(--lf-radius-xs)。
+     * outline 会先按元素自己的圆角描边,再被这条 2px 强行掰直——
+     * 于是每一个 6px 圆角的按钮拿到的都是一圈 2px 圆角的焦点环,
+     * 键盘用户看到的轮廓和控件形状对不上,圆角控件越明显越别扭。
+     * 去掉之后 outline 自动跟随元素圆角,零成本,没有例外。
+     */
   }
 
   ::selection {
@@ -187,6 +193,134 @@
   }
 
   /* -----------------------------------------------------------------
+     可按压表面的统一过渡。
+
+     transform 必须显式列出。之前所有按钮都写了 active:translate-y-px,
+     但 transition 只声明了 transition-colors —— 位移于是不参与过渡,
+     按下去的那一帧是瞬移的。手指按住控件却感觉不到阻力,这是「廉价控件」
+     最常见的来源,比配色难看更致命。
+     ----------------------------------------------------------------- */
+
+  .lf-press {
+    transition:
+      background-color var(--lf-duration-fast) var(--lf-ease),
+      color var(--lf-duration-fast) var(--lf-ease),
+      border-color var(--lf-duration-fast) var(--lf-ease),
+      box-shadow var(--lf-duration-fast) var(--lf-ease),
+      transform var(--lf-duration-fast) var(--lf-ease);
+  }
+
+  /* -----------------------------------------------------------------
+     常驻面板顶部的 1px 内高光。
+
+     一整块纯色 surface 在深色界面里读起来是「一块涂色」;给上沿补 1px
+     的受光,它才读起来是「一块有厚度的面板」。4% 白,不足以被看见为装饰,
+     但面板之间的前后关系立刻清楚了。亮色主题下用底色压深一点,方向相反。
+     ----------------------------------------------------------------- */
+
+  .lf-panel-top {
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.045);
+  }
+
+  [data-theme="light"] .lf-panel-top {
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9);
+  }
+
+  /* -----------------------------------------------------------------
+     区块标题。侧栏分组、检查器分区、设置分组共用这一份。
+
+     不写 text-transform: uppercase —— 界面文案是中文,大写对汉字无效,
+     混进来的英文缩写反而会被拽成一个突兀的大块。
+     ----------------------------------------------------------------- */
+
+  .lf-section-label {
+    font-size: var(--lf-text-2xs);
+    line-height: var(--lf-leading-snug);
+    font-weight: var(--lf-weight-medium);
+    letter-spacing: var(--lf-tracking-wide);
+    color: var(--lf-text-3);
+  }
+
+  /* -----------------------------------------------------------------
+     导航激活态的左侧指示条。
+
+     「哪一项是当前视图」在整个侧栏只有这一种说法:琥珀 2px 竖条。
+     之前导航用灰底、分类用琥珀底,同一个「已选中」在屏幕上长得不一样,
+     用户得分别学两遍。
+     ----------------------------------------------------------------- */
+
+  .lf-nav-active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 50%;
+    height: 14px;
+    width: 2px;
+    border-radius: var(--lf-radius-full);
+    background: var(--lf-accent);
+    transform: translateY(-50%);
+  }
+
+  /* -----------------------------------------------------------------
+     照片格子。
+
+     描边用 box-shadow 而不是 border：格子宽高是算出来的，
+     加 1px border 会把内容盒撑大，justified 排版立刻错位。
+     悬停只提亮描边 + 一道极淡的内侧受光，不做缩放、不做亮度滤镜：
+     一屏几十张图，任何逐格动画都会让照片本身变成配角。
+     ----------------------------------------------------------------- */
+
+  .lf-tile {
+    box-shadow: 0 0 0 1px var(--lf-border);
+    transition: box-shadow var(--lf-duration-fast) var(--lf-ease);
+  }
+
+  .lf-tile:hover {
+    box-shadow:
+      0 0 0 1px var(--lf-border-strong),
+      inset 0 0 0 1px rgb(255 255 255 / 0.12);
+  }
+
+  .lf-tile[data-selected="true"] {
+    box-shadow: 0 0 0 2px var(--lf-accent);
+  }
+
+  .lf-tile[data-selected="true"]:hover {
+    box-shadow:
+      0 0 0 2px var(--lf-accent),
+      inset 0 0 0 1px rgb(255 255 255 / 0.12);
+  }
+
+  /*
+    照片墙胶片条的「当前这张」。
+    胶片条里它和「已选中」共用同一条琥珀环（方向键只移光标、不动选区，
+    两者经常不是同一张，分开画会出现两种互相打架的强调色），
+    但当前项还多一档外发光 —— 少了它，方向键在长长的胶片条上几乎看不出移动了。
+  */
+  .lf-tile[data-center="true"] {
+    box-shadow:
+      0 0 0 2px var(--lf-accent),
+      0 0 10px var(--lf-accent-glow);
+  }
+
+  .lf-tile[data-center="true"]:hover {
+    box-shadow:
+      0 0 0 2px var(--lf-accent),
+      0 0 10px var(--lf-accent-glow),
+      inset 0 0 0 1px rgb(255 255 255 / 0.12);
+  }
+
+  /* -----------------------------------------------------------------
+     格子角标。压在照片上，颜色要能压过任意一张天空或高光，
+     所以给一层极短的投影，而不是给一个深色底块——
+     深色底块会在满屏照片上连成一片黑斑。
+     ----------------------------------------------------------------- */
+
+  .lf-tile-badge {
+    filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.75));
+  }
+
+  /* -----------------------------------------------------------------
      v2 控件统一基线:高度、圆角、内边距,组件不再各写一套
      ----------------------------------------------------------------- */
 
@@ -269,9 +403,15 @@
     width: 14px;
     height: 14px;
     border-radius: var(--lf-radius-full);
-    background: var(--lf-text);
-    box-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
-    transition: transform var(--lf-duration-fast) var(--lf-ease);
+    /* 关闭态拇指用三级文字而不是正文色。正文色在亮色主题里接近纯黑，
+       一个近黑的实心块压在浅色轨道上，读起来是一个「已经打开」的深色药丸，
+       而不是一条待激活的空轨道。三级色在两套主题里都是「中灰」，
+       和轨道拉得开，又不至于亮到像已开启。 */
+    background: var(--lf-text-3);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.28);
+    transition:
+      transform var(--lf-duration-fast) var(--lf-ease),
+      background-color var(--lf-duration-fast) var(--lf-ease);
   }
 
   .lf-switch[data-on="true"] .lf-switch__thumb {

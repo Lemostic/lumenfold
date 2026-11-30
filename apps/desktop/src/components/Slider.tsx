@@ -17,7 +17,7 @@ export function Slider({ label, value, min, max, step = 1, valueText, onChange }
   const percent = ((value - min) / (max - min)) * 100;
 
   return (
-    <label className="inline-flex items-center gap-2">
+    <label className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap">
       <span className="text-xs text-ink-3">{label}</span>
       <input
         type="range"
@@ -33,7 +33,8 @@ export function Slider({ label, value, min, max, step = 1, valueText, onChange }
         }}
       />
       {valueText ? (
-        <span className="tabular w-10 text-right text-xs text-ink-2">{valueText}</span>
+        // 数值带单位（200 px），宽度要放得下；右边对齐，拖动时数字不会左右跳。
+        <span className="tabular w-12 text-right text-xs text-ink-2">{valueText}</span>
       ) : null}
     </label>
   );

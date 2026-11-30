@@ -34,9 +34,11 @@ export function Switch({
   className = "",
   ...rest
 }: SwitchProps) {
+  const caption = on ? onLabel : offLabel;
+
   return (
     <span
-      className={`inline-flex items-center gap-2 ${className}`}
+      className={`inline-flex shrink-0 items-center gap-2 whitespace-nowrap ${className}`}
       data-switch-state={on ? "on" : "off"}
     >
       <button
@@ -44,7 +46,7 @@ export function Switch({
         role="switch"
         aria-checked={on}
         aria-label={label}
-        title={on ? onLabel ?? label : offLabel ?? label}
+        title={caption ?? label}
         data-on={on ? "true" : "false"}
         data-disabled={disabled ? "true" : "false"}
         disabled={disabled}
@@ -54,7 +56,8 @@ export function Switch({
       >
         <span className="lf-switch__thumb" aria-hidden="true" />
       </button>
-      <span className="text-xs text-ink-2 select-none">{on ? onLabel : offLabel}</span>
+      {/* 没有文案时不留空 span：gap-2 会凭空多出 8px，看不出是什么。 */}
+      {caption ? <span className="text-xs text-ink-2 select-none">{caption}</span> : null}
     </span>
   );
 }

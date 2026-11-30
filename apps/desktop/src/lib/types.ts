@@ -83,6 +83,8 @@ export const TAG_ANIMATED = 1 << 0;
 export const TAG_SCREENSHOT = 1 << 1;
 export const TAG_RAW = 1 << 2;
 export const TAG_PANORAMA = 1 << 3;
+/** 实况（Live Photo）：静态图 + 同名的那段短视频。大图预览会播它。 */
+export const TAG_LIVE_PHOTO = 1 << 4;
 /** 「这条记录已经分过类」。老索引里的记录没有这一位，分类靠增量扫描补齐。 */
 export const TAG_CLASSIFIED = 1 << 31;
 
@@ -142,9 +144,15 @@ export const TAG_META: readonly {
   bit: number;
 }[] = [
   {
+    id: "live-photo",
+    label: "实况",
+    hint: "苹果的实况照片：一张静态图加一段同名的短视频。判据是同目录下、同名主干的 .MOV / .mp4 / .m4v 真的存在——HEIF 只是容器格式，光是 HEIC 不算实况。大图预览会直接播放那段视频。",
+    bit: TAG_LIVE_PHOTO,
+  },
+  {
     id: "animated",
     label: "动图",
-    hint: "容器里真的有多帧：GIF、APNG、动画 WebP、HEIF 图像序列。逐帧播放尚未支持，这里筛的是「它本来就是动图」。",
+    hint: "多帧 GIF，单帧 GIF 不算。大图预览直接播 GIF 自带的帧序列，不需要额外解码。APNG、动画 WebP 和 HEIF 图像序列不归入这一格。",
     bit: TAG_ANIMATED,
   },
   {
@@ -196,6 +204,15 @@ export interface EnhancementTask {
   outputBytes: number | null;
   error: string | null;
   previewPath: string | null;
+  /**
+   * 这一轮已经跑完的瓦片数，以及总瓦片数。
+   *
+   * 运行中由宿主在每次轮询里实时回填；任务结束后是定格的最终值。
+   * `totalTiles` 为 0 表示模型还在加载（9-11 秒的建模期），进度未知——
+   * 界面此时给不定态的进度条，而不是假装 0%。
+   */
+  doneTiles: number;
+  totalTiles: number;
 }
 
 
@@ -247,8 +264,48 @@ export interface PersonSummary {
   id: string;
   name: string | null;
   coverAssetId: string | null;
+  /**
+   * 封面上那张脸的归一化框 `[x, y, w, h]`。
+   *
+   * `coverAssetId` 是一整张照片，直接当头像用会看不清脸；界面拿这个框
+   * 在浏览器里裁出人脸（见 `FaceCrop`），不必为每张脸另存一份裁片。
+   * 演示数据与老索引里是 `null`，此时退化成普通 cover 显示。
+   */
+  coverBox: [number, number, number, number] | null;
   faceCount: number;
   assetCount: number;
+}
+
+/**
+ * 人像分析的进度快照。宿主侧 `FaceAnalysisProgress` 的镜像；
+ * 形状与 `EnhanceProgress` 一致——前端只有一套「轮询 + 进度条 + 取消」的节拍。
+ */
+export interface FaceAnalysisProgress {
+  running: boolean;
+  /** 这一轮已经处理完的照片数。 */
+  done: number;
+  /** 这一轮要处理的照片总数。 */
+  total: number;
+  /** 最近一次运行是被用户叫停的。 */
+  cancelled: boolean;
+  /** 这一轮发现的人脸数。 */
+  faces: number;
+  /** `directml` / `mixed` / `cpu` / `unloaded` — 实际生效的执行提供者。 */
+  provider: string;
+  /** 最近一次运行失败的原因；下次开始时清掉。 */
+  error: string | null;
+  /** 至少完整跑过一次分析。区分「没跑过」和「跑过但没有脸」。 */
+  initialized: boolean;
+}
+
+/** 一张照片里的一个人脸及其归属。宿主侧 `AssetFace` 的镜像。 */
+export interface AssetFace {
+  personId: string;
+  name: string | null;
+  /** 检测分数 0–1。 */
+  score: number;
+  /** 检测框 [x, y, w, h]，相对整张照片的归一化坐标。 */
+  box: [number, number, number, number];
 }
 
 export type SearchMode = "text" | "semantic";

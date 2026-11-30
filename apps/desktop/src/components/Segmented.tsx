@@ -18,16 +18,39 @@ interface SegmentedProps<T extends string> {
    * 点击。与其在 `onChange` 里悄悄 return，不如让它真的变成 disabled。
    */
   disabled?: boolean;
+  /**
+   * 外形。
+   *
+   * chip = 999px 胶囊，用在设置、对话框这类独立区块里；
+   * panel = 6px 直角，用在工具栏这种贴边 chrome 里。
+   * 两者的圆角都取自令牌，不在组件里另开第三套。
+   */
+  shape?: "chip" | "panel";
 }
 
-/** 分段控件。胶囊形,符合圆角规则里「芯片与头像用 999px」这一条。 */
-export function Segmented<T extends string>({ value, options, onChange, label, disabled }: SegmentedProps<T>) {
+/**
+ * 分段控件。默认胶囊形（圆角规则里「芯片与头像用 999px」这一条）；
+ * 工具栏用 panel 形，与整条 chrome 的 6px 控件基线对齐。
+ */
+export function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+  disabled,
+  shape = "chip",
+}: SegmentedProps<T>) {
+  const chip = shape === "chip";
+
   return (
     <div
       role="radiogroup"
       aria-label={label}
       aria-disabled={disabled || undefined}
-      className="inline-flex items-center gap-0.5 rounded-full border border-line bg-sunken p-0.5"
+      className={[
+        "inline-flex shrink-0 items-center gap-0.5 border border-line bg-sunken p-0.5 lf-press",
+        chip ? "rounded-full" : "rounded-md",
+      ].join(" ")}
     >
       {options.map((option) => {
         const active = option.value === value;
@@ -40,8 +63,10 @@ export function Segmented<T extends string>({ value, options, onChange, label, d
             disabled={disabled}
             onClick={() => onChange(option.value)}
             className={[
-              "inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium",
-              "transition-colors duration-(--lf-duration-fast) ease-(--lf-ease)",
+              // shrink-0 + whitespace-nowrap：工具栏挤窄时，被压缩的应该是右边的弹性留白，
+              // 不是控件里的文字。文字一旦换行，「网格」会竖着排成两行。
+              "inline-flex h-6 shrink-0 items-center gap-1.5 px-2.5 text-xs font-medium whitespace-nowrap lf-press",
+              chip ? "rounded-full" : "rounded-xs",
               active ? "bg-surface-3 text-ink" : "text-ink-3 hover:text-ink-2",
               disabled ? "cursor-not-allowed opacity-50 hover:text-ink-3" : "",
             ].join(" ")}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Check, ClockCounterClockwise, Flag, Star } from "@phosphor-icons/react";
 import { EmptyState, ErrorState, SkeletonGrid } from "../components/States";
@@ -91,8 +91,14 @@ export function TimelineView() {
   const cursorId = useUi((s) => s.cursorId);
 
   const assets = usePagedAssets({ sort, bucket: null, personId: null, tag: null });
-  const { ref, width } = useElementWidth<HTMLDivElement>();
-  const scrollRef = useRef<HTMLDivElement>(null);
+  /**
+   * 时间线量自己的滚动容器。
+   *
+   * 排版按「铺满容器宽度」算，宽度必须扣掉滚动条：外层量到的是父盒子的宽度，
+   * 差出来的十几像素会让每一行都顶出右边界，多出一条横向滚动条。
+   * 滚动容器一直挂在树上（加载态与空状态都在它里面），测量才不会断。
+   */
+  const { ref, inner, width } = useElementWidth<HTMLDivElement>();
 
   const list = assets.status === "ready" ? assets.assets : NO_ASSETS;
 
@@ -141,10 +147,32 @@ export function TimelineView() {
     return table;
   }, [blocks]);
 
+  /**
+   * 虚拟列表的行高估算必须和上面那张偏移表用同一套算法。
+   *
+   * 之前估算给每个块都加了一个 GAP，而偏移表只给照片行加——两者差出来的
+   * 是「每张分组头后面多一个间距」，累计起来就是滚动条比内容长出一截。
+   */
+  const estimateSize = useCallback(
+    (index: number) => {
+      const block = blocks[index];
+      if (!block) return rowHeight;
+      return block.height + (block.kind === "row" ? GAP : 0);
+    },
+    [blocks, rowHeight],
+  );
+
+  /**
+   * 键的身份跟着块集合走：块变了（翻页、密度改了、窗口窄了），
+   * 虚拟列表据此重算偏移，块的位置才不会停在旧的高度上。
+   */
+  const getItemKey = useCallback((index: number) => blocks[index]?.id ?? index, [blocks]);
+
   const virtualizer = useVirtualizer({
     count: blocks.length,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: (index) => (blocks[index]?.height ?? rowHeight) + GAP,
+    getScrollElement: () => inner.current,
+    estimateSize,
+    getItemKey,
     overscan: 3,
   });
 
@@ -180,7 +208,21 @@ export function TimelineView() {
 
   return (
     <div className="relative h-full min-h-0">
-      <div ref={ref} className="h-full min-h-0 overflow-hidden">
+      {/*
+        滚动容器一直挂在树上，加载态与空状态都渲染在它里面。
+        它同时是被测量的节点：容器中途换掉，测量就得跟着重来，
+        而挂载时抓一次的写法在这种情况下会永远停在 0 宽。
+      */}
+      <div
+        ref={ref}
+        role="grid"
+        aria-label="时间线"
+        className="h-full overflow-y-auto scroll-area"
+        onScroll={assets.more ? (event) => {
+          const el = event.currentTarget;
+          if (el.scrollHeight - el.scrollTop - el.clientHeight < el.clientHeight * 2) assets.loadMore();
+        } : undefined}
+      >
         {assets.status === "loading" ? (
           <div className="p-3">
             <SkeletonGrid
@@ -197,17 +239,7 @@ export function TimelineView() {
             description="时间线按拍摄时间分组。文件读不到拍摄时间时会归到「未知时间」，不会丢失，只是不参与排序。"
           />
         ) : (
-          <div
-            ref={scrollRef}
-            role="grid"
-            aria-label="时间线"
-            className="h-full overflow-y-auto scroll-area"
-            onScroll={assets.more ? (event) => {
-              const el = event.currentTarget;
-              if (el.scrollHeight - el.scrollTop - el.clientHeight < el.clientHeight * 2) assets.loadMore();
-            } : undefined}
-          >
-            <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
+          <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
               {virtualizer.getVirtualItems().map((item) => {
                 const block = blocks[item.index];
                 const offset = offsets[item.index];
@@ -267,6 +299,7 @@ export function TimelineView() {
                             if (!markMode) openLightbox(asset);
                           }}
                           aria-label={asset.fileName}
+                          data-selected={isSelected ? "true" : "false"}
                           onClick={(event) => {
                             // shift 连选、ctrl 挨个打标记、裸单击换选区：
                             // 三个视图必须同一套规则，否则用户每换一个视图就要重新学一遍。
@@ -280,13 +313,7 @@ export function TimelineView() {
                             }
                             ui.selectOnly(asset.id);
                           }}
-                          className={[
-                            "group relative block shrink-0 overflow-hidden rounded-xs bg-sunken",
-                            "transition-shadow duration-(--lf-duration-fast) ease-(--lf-ease)",
-                            isSelected
-                              ? "shadow-[0_0_0_2px_var(--lf-accent)]"
-                              : "shadow-[0_0_0_1px_var(--lf-border)]",
-                          ].join(" ")}
+                          className="lf-tile group relative block shrink-0 overflow-hidden rounded-xs bg-sunken"
                           style={{ width: cell.width, height: cell.height }}
                         >
                           <img
@@ -300,19 +327,20 @@ export function TimelineView() {
                           {markMode && isSelected ? (
                             <span
                               aria-hidden="true"
-                              className="absolute right-1.5 bottom-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-accent-ink"
+                              className="lf-tile-badge absolute right-1.5 bottom-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-accent-ink"
                             >
                               <Check size={10} weight="bold" />
                             </span>
                           ) : null}
-                          {!isSelected && asset.flagged ? (
-                            <span aria-hidden="true" className="absolute top-1.5 left-1.5 text-accent">
-                              <Flag size={12} weight="fill" />
-                            </span>
-                          ) : null}
-                          {!isSelected && asset.rating > 0 ? (
-                            <span aria-hidden="true" className="absolute top-1.5 left-1.5 text-accent">
-                              <Star size={12} weight="fill" />
+                          {/*
+                            旗标和星级共用左上角。之前它们各自绝对定位在同一个点上，
+                            一张照片同时有旗标和评分时，两个图标严丝合缝地叠在一起——
+                            只看得到星级，旗标直接消失。用一个 flex 容器并排放。
+                          */}
+                          {!isSelected && (asset.flagged || asset.rating > 0) ? (
+                            <span aria-hidden="true" className="lf-tile-badge absolute top-1.5 left-1.5 flex items-center gap-1 text-accent">
+                              {asset.flagged ? <Flag size={12} weight="fill" /> : null}
+                              {asset.rating > 0 ? <Star size={12} weight="fill" /> : null}
                             </span>
                           ) : null}
                         </button>
@@ -322,7 +350,6 @@ export function TimelineView() {
                 );
               })}
             </div>
-          </div>
         )}
       </div>
 

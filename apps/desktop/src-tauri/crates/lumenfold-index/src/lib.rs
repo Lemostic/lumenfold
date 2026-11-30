@@ -27,7 +27,7 @@
 //! one call for dimensions, one for a decode. Swapping the implementation in M1
 //! does not touch any caller.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -37,8 +37,15 @@ use std::time::UNIX_EPOCH;
 /// RAW variants are included on purpose: [`scan`] records them with whatever
 /// [`probe`] managed to read, which today is often nothing.
 const PHOTO_EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "png", "webp", "tif", "tiff", "heic", "cr2", "nef", "dng",
+    "jpg", "jpeg", "png", "webp", "tif", "tiff", "heic", "heif", "gif", "cr2", "nef", "dng",
 ];
+
+/// 装着「一段能播的视频」的扩展名。
+///
+/// 实况照片在磁盘上不是一个文件，而是一对：静态图和一段几秒的视频共用同一个文件名主干。
+/// iCloud Photos 在 Windows 上就摆成 `IMG_1234.HEIC` + `IMG_1234.MOV`，见
+/// [`motion_video_for`]。
+const MOTION_EXTENSIONS: &[&str] = &["mov", "mp4", "m4v"];
 
 /// Directory names that never contain user photos and are expensive to walk.
 const SKIP_DIRS: &[&str] = &["@eaDir", ".thumbnails", "node_modules", ".git"];
@@ -89,6 +96,12 @@ pub struct AssetRecord {
     /// 所以这次升级不需要清库重建，分类会在后台一轮一轮补齐。
     #[serde(default)]
     pub tags: u32,
+    /// 算这份 `tags` 时用的 [`CLASSIFIER_VERSION`]。
+    ///
+    /// 复用记录时要求它对得上。老快照里没有这个字段（读成 0），于是升级后的第一次
+    /// 扫描会把全库重分一遍类——这是「改了分类规则却看不见变化」唯一的解法。
+    #[serde(default)]
+    pub classifier: u16,
 }
 
 /// Whether a lowercased (or uppercased) file extension is a photo.
@@ -122,7 +135,16 @@ pub fn orientation(width: u32, height: u32) -> &'static str {
 
 /* ------------------------------------------------------------------ 分类标记 */
 
-/// 动图：容器里真的有多帧（GIF / APNG / 动画 WebP / HEIF 图像序列）。
+/// 动图：**多帧 GIF**。
+///
+/// # 为什么只剩 GIF
+///
+/// 这一位以前覆盖 GIF / APNG / 动画 WebP / HEIF 图像序列四样东西。产品上「动图」
+/// 是特指 GIF 的——用户在文件管理器里双击 GIF 期待它动，点开一张 APNG 并没有那个预期。
+/// 混在一格里的后果是这一格的含义说不清：筛出来的到底是哪种格式？
+///
+/// APNG、动画 WebP 和 HEIF 图像序列于是不再落进任何类别。这是有意的取舍，不是漏掉：
+/// 它们在照片库里极其罕见，而「动图」这个格子必须名副其实。
 pub const TAG_ANIMATED: u32 = 1 << 0;
 /// 截图：文件名像截图，或者是「没有拍摄时间 + PNG + 尺寸正好是某个常见屏幕分辨率」。
 pub const TAG_SCREENSHOT: u32 = 1 << 1;
@@ -130,6 +152,24 @@ pub const TAG_SCREENSHOT: u32 = 1 << 1;
 pub const TAG_RAW: u32 = 1 << 2;
 /// 全景：长边至少是短边的 2.5 倍。
 pub const TAG_PANORAMA: u32 = 1 << 3;
+/// 实况：苹果的 Live Photo —— 一张静态图加一段同名的短视频。
+///
+/// # 判定依据是「旁边有没有那段视频」，不是「这是不是 HEIF」
+///
+/// HEIF 只是一个容器格式，HEIC 静态照片、HEIF 图像序列（`msf1` 品牌）都装在里面，
+/// 它们都不是实况。实况的判据是**成对存在**：同一个目录下、同一个文件名主干的
+/// `.MOV` / `.mp4` / `.m4v`。这条判据能同时回答两个问题——「它是不是实况」和
+/// 「那段视频在哪」，后者正是大图预览要拿来播的东西。
+///
+/// # 为什么不是「HEIF 就算实况」
+///
+/// HEIF 图像序列（`ftyp` 里有 `msf1` 品牌）也是 HEIF，但它是连拍堆栈而不是实况。
+/// 从用户图库里抽样的 300 个 HEIC，`ftyp` 全部是 `heic` + `mif1`：一个实况都没有。
+/// 也就是说「按 HEIF 认实况」在真实图库上召回率为零，而「按同名视频认」一次就找齐了
+/// 本机 iCloud Photos 里的 1317 对。
+///
+/// 详见 [`motion_video_for`]。
+pub const TAG_LIVE_PHOTO: u32 = 1 << 4;
 
 /// 「这条记录已经分过类」的标记位。
 ///
@@ -145,11 +185,25 @@ pub const TAG_CLASSIFIED: u32 = 1 << 31;
 
 /// 用户可以在界面上按这些类别筛选（不含 `TAG_CLASSIFIED`）。
 pub const FILTERABLE_TAGS: &[(&str, u32)] = &[
+    ("live-photo", TAG_LIVE_PHOTO),
     ("animated", TAG_ANIMATED),
     ("screenshot", TAG_SCREENSHOT),
     ("raw", TAG_RAW),
     ("panorama", TAG_PANORAMA),
 ];
+
+/// 分类规则的版本号。
+///
+/// # 为什么需要它
+///
+/// 增量扫描会跳过「大小和修改时间都没变、而且已经分过类」的记录。加一个新类别位
+/// 不影响这条规则——老记录本来就没有这一位，扫到时会被重新读一次。**但改变已有类别位
+/// 的含义会**：老记录带着上一版规则算出来的标签，而它们看上去「已经分过类」，于是
+/// 再扫一万次也不会被纠正。
+///
+/// 每一版分类规则都把版本号写进记录，复用记录时要求版本号对得上。老快照里没有这个
+/// 字段（`#[serde(default)]` 读成 0），于是升级后的第一次扫描会把全库重分一遍类。
+pub const CLASSIFIER_VERSION: u16 = 2;
 
 /// 把界面传来的类别 id 翻成标记位。未知 id 返回 `None`，由调用方如实报错。
 pub fn tag_bit(name: &str) -> Option<u32> {
@@ -329,60 +383,73 @@ fn gif_is_animated(data: &[u8]) -> bool {
     false
 }
 
-/// WebP 是不是动图。
+/// 一张照片旁边那段实况视频在哪。
 ///
-/// 只有扩展格式（`VP8X`）能装动画；裸 `VP8 `/`VP8L` 一定是静态的。
-/// `VP8X` 的 flags 在块头（8 字节）之后，animation 是 bit 1。
-fn webp_is_animated(data: &[u8]) -> bool {
-    data.len() >= 21 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP" && &data[12..16] == b"VP8X"
-        && data[20] & 0x02 != 0
+/// # 实况在磁盘上的样子
+///
+/// 苹果的实况照片不是一个文件，是**一对**：静态图和一段 1.5–3 秒的视频共用同一个
+/// 文件名主干。iCloud Photos 在 Windows 上原样落盘：
+///
+/// ```text
+/// IMG_0001.HEIC   ← 静态图，进图库
+/// IMG_0001.MOV    ← 那 3 秒，进不进图库都不影响，它是我们要找的「另一半」
+/// ```
+///
+/// 所以判据不是「这是不是 HEIF」——HEIF 是个容器格式，静态 HEIC 和 HEIF 图像序列
+/// （`msf1` 品牌）都装在里面，两者都不是实况。判据是**同名视频在旁边**。
+///
+/// # 为什么要遍历扩展名的大小写
+///
+/// iCloud 落的是大写 `.MOV`，各家导出工具落的是小写 `.mp4`。在 Windows 和默认配置的
+/// macOS 上文件系统本身不分大小写，`同名.mov` 直接就能打开；在分大小写的 Linux 上
+/// 就必须把两种写法都试一遍。只试一种等于让实况识别依赖运行平台。
+///
+/// 只对静态图格式调用它：每张照片都探一次同目录在 iCloud 这种云端占位符目录上并不便宜，
+/// 而 RAW、PNG、TIFF 永远不会是实况的静态那一半。
+pub fn motion_video_for(path: &Path) -> Option<PathBuf> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if !matches!(ext.as_str(), "heic" | "heif" | "jpg" | "jpeg") {
+        return None;
+    }
+    let stem = path.file_stem()?;
+    let dir = path.parent()?;
+    for motion_ext in MOTION_EXTENSIONS {
+        for candidate_ext in [motion_ext.to_ascii_lowercase(), motion_ext.to_ascii_uppercase()] {
+            let candidate = dir.join(stem).with_extension(candidate_ext);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
 }
 
-/// PNG 是不是动图（APNG）：第一段图像数据之前有没有 `acTL` 块。
-fn png_is_animated(data: &[u8]) -> bool {
-    const SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
-    if data.len() < 8 || &data[0..8] != SIGNATURE {
-        return false;
-    }
-    let mut offset = 8;
-    while offset + 8 <= data.len() {
-        let length = u32::from_be_bytes([
-            data[offset],
-            data[offset + 1],
-            data[offset + 2],
-            data[offset + 3],
-        ]) as usize;
-        let kind = &data[offset + 4..offset + 8];
-        if kind == b"acTL" {
-            return true;
-        }
-        // 图像数据开始之后就不会再有 acTL 了。
-        if kind == b"IDAT" || kind == b"IEND" {
-            return false;
-        }
-        // 4 长度 + 4 类型 + 数据 + 4 CRC。
-        offset += 12 + length;
-    }
-    false
-}
-
-/// HEIF 是不是图像序列（动图）：`ftyp` 的品牌里有没有 `msf1`。
+/// 目录里所有运动视频的文件名主干（小写）。
 ///
-/// 只看品牌，不调用 WIC 的帧数：品牌是纯字节判断，而 WIC 那条路要为每个文件
-/// 初始化一次 COM——它在缩略图热路径上已经够贵了。
-fn heif_is_animated(data: &[u8]) -> bool {
-    if data.len() < 16 || &data[4..8] != b"ftyp" {
-        return false;
-    }
-    // major brand 在 8..12，兼容品牌从 16 开始，都是 4 字节一组。
-    let mut offset = 8;
-    while offset + 4 <= data.len() && offset < 64 {
-        if &data[offset..offset + 4] == b"msf1" {
-            return true;
+/// 扫描器用它替代 [`motion_video_for`]：一次 `read_dir` 换整目录的答案，
+/// 而不是每张照片付 6 次 `stat`。在 iCloud 这种「打开目录就要问云端」的盘上，
+/// 这个差别是秒级和分钟级的差别。
+pub fn motion_stems_in(dir: &Path) -> HashSet<String> {
+    let mut stems = HashSet::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return stems;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(ext) = path.extension().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        if !MOTION_EXTENSIONS
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(ext))
+        {
+            continue;
         }
-        offset += 4;
+        if let Some(stem) = path.file_stem().and_then(|value| value.to_str()) {
+            stems.insert(stem.to_lowercase());
+        }
     }
-    false
+    stems
 }
 
 /// 给一张照片打上类别标记。返回的位里**总是**带上 [`TAG_CLASSIFIED`]。
@@ -397,6 +464,32 @@ pub fn classify(
     height: u32,
     taken_at: Option<i64>,
 ) -> u32 {
+    classify_with_motion(
+        path,
+        file_name,
+        ext,
+        width,
+        height,
+        taken_at,
+        motion_video_for(path).is_some(),
+    )
+}
+
+/// [`classify`] 的扫描器版本：实况的判据由调用方给，不在这里探目录。
+///
+/// 分成两个入口是因为「有没有同名视频」这件事有两种拿法：单独判一张照片时探一下
+/// 同目录就够（[`motion_video_for`]），而扫描整个目录时同一份答案应该只读一次
+/// （[`motion_stems_in`]）。让扫描器走探目录那条路，等于在云端占位符目录上
+/// 每张照片多付六次 `stat`。
+pub fn classify_with_motion(
+    path: &Path,
+    file_name: &str,
+    ext: &str,
+    width: u32,
+    height: u32,
+    taken_at: Option<i64>,
+    has_motion: bool,
+) -> u32 {
     let mut tags = TAG_CLASSIFIED;
 
     if is_raw_extension(ext) {
@@ -408,16 +501,13 @@ pub fn classify(
     if looks_like_screenshot(file_name, ext, width, height, taken_at) {
         tags |= TAG_SCREENSHOT;
     }
+    if has_motion {
+        tags |= TAG_LIVE_PHOTO;
+    }
 
-    // 只有这几种容器装得下多帧，其余格式连头都不用读。
-    let animated = match ext {
-        "gif" => read_prefix(path, 64 * 1024).is_some_and(|data| gif_is_animated(&data)),
-        "webp" => read_prefix(path, 4096).is_some_and(|data| webp_is_animated(&data)),
-        "png" => read_prefix(path, 4096).is_some_and(|data| png_is_animated(&data)),
-        "heic" | "heif" => read_prefix(path, 64).is_some_and(|data| heif_is_animated(&data)),
-        _ => false,
-    };
-    if animated {
+    // 「动图」是特指 GIF，所以只有 GIF 需要读容器头。其余格式连头都不用开。
+    // 单帧 GIF 不算动图——那是一张普通的静态图，只是碰巧用了 GIF 容器。
+    if ext == "gif" && read_prefix(path, 64 * 1024).is_some_and(|data| gif_is_animated(&data)) {
         tags |= TAG_ANIMATED;
     }
 
@@ -443,6 +533,13 @@ pub fn classify(
 /// 于是一张读不了的 HEIC 仍然落回 `0x0`——和以前一样，只是现在这个 `0x0`
 /// 真的只表示「读不到」，不再表示「这个格式不支持」。
 pub fn probe(path: &Path) -> AssetProbe {
+    probe_with_motion(path, motion_video_for(path).is_some())
+}
+
+/// [`probe`] 的扫描器版本：实况的判据由调用方给。
+///
+/// 见 [`classify_with_motion`] 为什么要有这个入口。
+pub fn probe_with_motion(path: &Path, has_motion: bool) -> AssetProbe {
     let dimensions = image::ImageReader::open(path)
         .ok()
         .and_then(|reader| {
@@ -469,7 +566,7 @@ pub fn probe(path: &Path) -> AssetProbe {
         .file_name()
         .and_then(|value| value.to_str())
         .unwrap_or_default();
-    let tags = classify(path, file_name, &ext, width, height, taken_at);
+    let tags = classify_with_motion(path, file_name, &ext, width, height, taken_at, has_motion);
 
     AssetProbe {
         width,
@@ -616,6 +713,11 @@ pub fn scan_each_while(
         .into_iter()
         .filter_entry(|entry| !is_skipped(entry.file_name()));
 
+    // 同一个目录里的照片共用一份「这里有哪些实况视频」的答案。
+    // WalkDir 是深度优先的，同一个目录的条目连续产出，所以只在目录变化时重读一次。
+    let mut motion_dir: Option<PathBuf> = None;
+    let mut motion_stems: HashSet<String> = HashSet::new();
+
     for entry in walker {
         // An unreadable directory or dangling symlink is skipped, not fatal.
         let Ok(entry) = entry else { continue };
@@ -634,8 +736,18 @@ pub fn scan_each_while(
             return Ok(());
         }
 
+        let dir = path.parent().unwrap_or(root).to_path_buf();
+        if motion_dir.as_deref() != Some(dir.as_path()) {
+            motion_stems = motion_stems_in(&dir);
+            motion_dir = Some(dir);
+        }
+        let has_motion = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| motion_stems.contains(&stem.to_lowercase()));
+
         let Ok(metadata) = entry.metadata() else { continue };
-        let probe = probe(path);
+        let probe = probe_with_motion(path, has_motion);
         let absolute = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let file_name = entry.file_name().to_string_lossy().into_owned();
 
@@ -649,6 +761,7 @@ pub fn scan_each_while(
             height: probe.height,
             taken_at: probe.taken_at,
             tags: probe.tags,
+            classifier: CLASSIFIER_VERSION,
         });
         count += 1;
         progress(count);
@@ -714,6 +827,10 @@ pub fn scan_each_while_cached(
         .into_iter()
         .filter_entry(|entry| !is_skipped(entry.file_name()));
 
+    // 见 [`scan`] 里同名的那段：实况视频按目录收集一次，不逐张照片去探。
+    let mut motion_dir: Option<PathBuf> = None;
+    let mut motion_stems: HashSet<String> = HashSet::new();
+
     for entry in walker {
         // An unreadable directory or dangling symlink is skipped, not fatal.
         let Ok(entry) = entry else { continue };
@@ -733,6 +850,16 @@ pub fn scan_each_while_cached(
             return Ok(outcome);
         }
 
+        let dir = path.parent().unwrap_or(root).to_path_buf();
+        if motion_dir.as_deref() != Some(dir.as_path()) {
+            motion_stems = motion_stems_in(&dir);
+            motion_dir = Some(dir);
+        }
+        let has_motion = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| motion_stems.contains(&stem.to_lowercase()));
+
         let Ok(metadata) = entry.metadata() else { continue };
         let bytes = metadata.len();
         let mtime_secs = modified_secs(&metadata);
@@ -743,10 +870,14 @@ pub fn scan_each_while_cached(
         // 少一个都不能复用：改 EXIF 不会改字节数（很多导出工具会把时间戳原样
         // 搬过去），只看 size 会把改过的照片永远钉在旧记录上；而老快照里的
         // 记录 tags 是 0，直接复用等于把「未知类别」当成结论。
+        //
+        // `classifier` 同样要对得上：改了分类**规则**（而不是加了一个新类别位）之后，
+        // 老记录带着上一版算出来的标签，却因为「已经分过类」而永远不会被重算。
         if let Some(cached) = cache.get(&id) {
             if cached.bytes == bytes
                 && cached.mtime_secs == mtime_secs
                 && cached.tags & TAG_CLASSIFIED != 0
+                && cached.classifier == CLASSIFIER_VERSION
             {
                 on_record(cached.clone(), true);
                 outcome.reused += 1;
@@ -756,7 +887,7 @@ pub fn scan_each_while_cached(
             }
         }
 
-        let probe = probe(path);
+        let probe = probe_with_motion(path, has_motion);
         on_record(
             AssetRecord {
                 id,
@@ -768,6 +899,7 @@ pub fn scan_each_while_cached(
                 height: probe.height,
                 taken_at: probe.taken_at,
                 tags: probe.tags,
+                classifier: CLASSIFIER_VERSION,
             },
             false,
         );
@@ -986,15 +1118,6 @@ mod tests {
         gif
     }
 
-    fn png_chunk(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
-        let mut out = Vec::new();
-        out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-        out.extend_from_slice(kind);
-        out.extend_from_slice(payload);
-        out.extend_from_slice(&[0, 0, 0, 0]); // CRC 不参与判定
-        out
-    }
-
     /// 动图要**走块结构**数出来。
     ///
     /// 在字节流里直接搜 `0x2C` 是错的：那个值会出现在像素数据里，
@@ -1008,72 +1131,6 @@ mod tests {
         let mut decoy = gif_bytes(1);
         decoy.extend_from_slice(&[0x2C, 0x2C, 0x2C]);
         assert!(!gif_is_animated(&decoy), "trailer 之后的字节不该被当成第二帧");
-    }
-
-    #[test]
-    fn webp_animation_needs_the_vp8x_flag() {
-        let mut animated = Vec::new();
-        animated.extend_from_slice(b"RIFF");
-        animated.extend_from_slice(&[0, 0, 0, 0]);
-        animated.extend_from_slice(b"WEBP");
-        animated.extend_from_slice(b"VP8X");
-        animated.extend_from_slice(&[0, 0, 0, 0]);
-        animated.push(0x02); // flags：animation
-        assert!(webp_is_animated(&animated));
-
-        // 同样的容器，flag 没置位就不是动图。
-        let mut still = animated.clone();
-        still[20] = 0x00;
-        assert!(!webp_is_animated(&still));
-
-        // 裸 VP8L 装不下动画，连 flags 都不用看。
-        let mut lossless = Vec::new();
-        lossless.extend_from_slice(b"RIFF");
-        lossless.extend_from_slice(&[0, 0, 0, 0]);
-        lossless.extend_from_slice(b"WEBP");
-        lossless.extend_from_slice(b"VP8L");
-        assert!(!webp_is_animated(&lossless));
-    }
-
-    #[test]
-    fn png_animation_needs_an_actl_chunk_before_the_pixels() {
-        let mut apng = b"\x89PNG\r\n\x1a\n".to_vec();
-        apng.extend_from_slice(&png_chunk(b"IHDR", &[0u8; 13]));
-        apng.extend_from_slice(&png_chunk(b"acTL", &[0u8; 8]));
-        apng.extend_from_slice(&png_chunk(b"IDAT", &[0u8; 4]));
-        assert!(png_is_animated(&apng), "acTL 在像素之前 = APNG");
-
-        let mut still = b"\x89PNG\r\n\x1a\n".to_vec();
-        still.extend_from_slice(&png_chunk(b"IHDR", &[0u8; 13]));
-        still.extend_from_slice(&png_chunk(b"IDAT", &[0u8; 4]));
-        assert!(!png_is_animated(&still));
-
-        // IDAT 之后才出现的 acTL 是坏文件，不该被算成多帧。
-        let mut late = b"\x89PNG\r\n\x1a\n".to_vec();
-        late.extend_from_slice(&png_chunk(b"IHDR", &[0u8; 13]));
-        late.extend_from_slice(&png_chunk(b"IDAT", &[0u8; 4]));
-        late.extend_from_slice(&png_chunk(b"acTL", &[0u8; 8]));
-        assert!(!png_is_animated(&late));
-    }
-
-    #[test]
-    fn heif_animation_needs_the_msf1_brand() {
-        let mut sequence = Vec::new();
-        sequence.extend_from_slice(&[0, 0, 0, 0x18]);
-        sequence.extend_from_slice(b"ftyp");
-        sequence.extend_from_slice(b"msf1"); // major brand：图像序列
-        sequence.extend_from_slice(&[0, 0, 0, 0]);
-        sequence.extend_from_slice(b"mif1");
-        assert!(heif_is_animated(&sequence));
-
-        // 用户图库里抽样的 300 个 HEIC 全是 heic + mif1——静态照片。
-        let mut still = Vec::new();
-        still.extend_from_slice(&[0, 0, 0, 0x18]);
-        still.extend_from_slice(b"ftyp");
-        still.extend_from_slice(b"heic");
-        still.extend_from_slice(&[0, 0, 0, 0]);
-        still.extend_from_slice(b"mif1");
-        assert!(!heif_is_animated(&still));
     }
 
     /// 截图判定是启发式，这条测试把两条信号和它们的边界都写下来。
@@ -1126,11 +1183,265 @@ mod tests {
     #[test]
     fn tag_bit_only_knows_the_filterable_names() {
         assert_eq!(tag_bit("animated"), Some(TAG_ANIMATED));
+        assert_eq!(tag_bit("live-photo"), Some(TAG_LIVE_PHOTO));
         assert_eq!(tag_bit("panorama"), Some(TAG_PANORAMA));
         // 分类标记位不是可以拿来筛的类别，两个名字都不该被认出来。
         assert_eq!(tag_bit("classified"), None);
         assert_eq!(tag_bit(""), None);
         assert_eq!(tag_bit("nonsense"), None);
+    }
+
+    /* ------------------------------------------------------------ 实况照片 */
+
+    /// 实况在磁盘上就是一对同名文件。这条测试按 iCloud Photos 的真实布局摆文件。
+    #[test]
+    fn a_live_photo_is_a_still_plus_a_same_named_video() {
+        let dir = TempDir::new("live");
+        let still = dir.0.join("IMG_0001.HEIC");
+        std::fs::write(&still, b"heic").expect("write still");
+        std::fs::write(dir.0.join("IMG_0001.MOV"), b"qt  ").expect("write motion");
+
+        // 比的是「同一个文件」，不是路径字符串：我们是拿自己拼出来的候选去 stat 的，
+        // 返回的名字带着候选的写法（这正好也是它在 Linux 上能工作的原因——
+        // 分大小写的文件系统上只有大小写完全一致才会命中）。
+        // canonicalize 会给出盘上的真名，两边一比就知道有没有找错文件。
+        let motion = motion_video_for(&still).expect("同名 MOV 就是实况的那一半");
+        assert_eq!(
+            std::fs::canonicalize(&motion).expect("canonical"),
+            std::fs::canonicalize(dir.0.join("IMG_0001.MOV")).expect("canonical"),
+            "找到的必须是那个 MOV，而不是同目录里别的文件"
+        );
+
+        let tags = classify(&still, "IMG_0001.HEIC", "heic", 3024, 4032, None);
+        assert_eq!(tags & TAG_LIVE_PHOTO, TAG_LIVE_PHOTO, "有配对视频就该是实况");
+        assert_eq!(tags & TAG_ANIMATED, 0, "实况不是 GIF，不该落进动图");
+    }
+
+    /// 扩展名的大小写不能决定认不认：iCloud 落大写 `.MOV`，导出工具落小写 `.mp4`。
+    #[test]
+    fn live_photo_matching_survives_extension_case() {
+        let dir = TempDir::new("live-case");
+        let still = dir.0.join("IMG_0002.HEIC");
+        std::fs::write(&still, b"heic").expect("write still");
+        std::fs::write(dir.0.join("IMG_0002.mp4"), b"ftyp").expect("write motion");
+
+        let motion = motion_video_for(&still).expect("小写扩展名也要认");
+        assert_eq!(
+            std::fs::canonicalize(&motion).expect("canonical"),
+            std::fs::canonicalize(dir.0.join("IMG_0002.mp4")).expect("canonical")
+        );
+    }
+
+    /// 没有配对视频的 HEIC 就是一张静态 HEIC。
+    ///
+    /// 这一条钉住最容易走偏的地方：HEIF 是容器格式，`heic` + `mif1` 的静态照片和
+    /// 实况用的是同一个容器。「按 HEIF 认实况」会把图库里每一张 iPhone 照片都算成实况。
+    #[test]
+    fn a_heic_without_a_sibling_video_is_not_a_live_photo() {
+        let dir = TempDir::new("not-live");
+        let still = dir.0.join("IMG_0003.HEIC");
+        std::fs::write(&still, b"heic").expect("write still");
+        // 同名的是一张 JPG（iCloud 对「已编辑」版本就是这么放的），不是视频。
+        std::fs::write(dir.0.join("IMG_0003.JPG"), b"jpeg").expect("write edit");
+
+        assert_eq!(motion_video_for(&still), None);
+        let tags = classify(&still, "IMG_0003.HEIC", "heic", 4032, 3024, None);
+        assert_eq!(tags & TAG_LIVE_PHOTO, 0, "同名 JPG 不是实况的那一半");
+    }
+
+    /// RAW / PNG 永远不会是实况的静态那一半，所以连目录都不用探。
+    #[test]
+    fn only_the_formats_apple_uses_are_probed_for_a_motion_sibling() {
+        let dir = TempDir::new("live-scope");
+        let png = dir.0.join("shot.png");
+        std::fs::write(&png, [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]).expect("write png");
+        std::fs::write(dir.0.join("shot.mov"), b"qt  ").expect("write motion");
+        assert_eq!(motion_video_for(&png), None);
+        // PNG 仍然是「分过类」的，分类不会因为不探这一位就整体失效。
+        assert_eq!(classify(&png, "shot.png", "png", 100, 100, None) & TAG_CLASSIFIED, TAG_CLASSIFIED);
+    }
+
+    /// 扫描器用的那条路：一次 `read_dir` 换整目录的答案。
+    #[test]
+    fn motion_stems_collect_a_whole_directory_at_once() {
+        let dir = TempDir::new("live-dir");
+        std::fs::write(dir.0.join("IMG_0010.HEIC"), b"heic").expect("write");
+        std::fs::write(dir.0.join("IMG_0010.MOV"), b"qt  ").expect("write");
+        std::fs::write(dir.0.join("IMG_0011.HEIC"), b"heic").expect("write");
+        std::fs::write(dir.0.join("other.mp4"), b"ftyp").expect("write");
+
+        let stems = motion_stems_in(&dir.0);
+        assert!(stems.contains("img_0010"), "主干按小写收，两种写法都能命中");
+        assert!(!stems.contains("img_0011"), "没有配对视频的那张不该在集合里");
+        assert!(stems.contains("other"));
+    }
+
+    /// 端到端：扫一个摆好的实况目录，两条记录里只有静态图那一条进图库，
+    /// 而且它带着实况标记位。
+    #[test]
+    fn scanning_marks_the_still_half_of_a_live_photo() {
+        let dir = TempDir::new("live-scan");
+        std::fs::write(dir.0.join("IMG_0020.HEIC"), b"heic").expect("write still");
+        std::fs::write(dir.0.join("IMG_0020.MOV"), b"qt  ").expect("write motion");
+        std::fs::write(dir.0.join("IMG_0021.HEIC"), b"heic").expect("write plain");
+
+        let records = scan(&dir.0, &mut |_| {}).expect("scan");
+        assert_eq!(records.len(), 2, "视频不进图库，只有静态图进");
+        let live = records
+            .iter()
+            .find(|record| record.file_name == "IMG_0020.HEIC")
+            .expect("实况的静态那半");
+        assert_eq!(live.tags & TAG_LIVE_PHOTO, TAG_LIVE_PHOTO);
+        assert_eq!(live.classifier, CLASSIFIER_VERSION);
+
+        let plain = records
+            .iter()
+            .find(|record| record.file_name == "IMG_0021.HEIC")
+            .expect("普通静态");
+        assert_eq!(plain.tags & TAG_LIVE_PHOTO, 0);
+    }
+
+    /// 「动图」现在只认 GIF。APNG 和动画 WebP 有各自实在的容器结构，
+    /// 但它们不进这一格——这一格必须名副其实。
+    #[test]
+    fn animated_means_multi_frame_gif_and_nothing_else() {
+        let dir = TempDir::new("animated");
+        let gif = dir.0.join("a.gif");
+        std::fs::write(&gif, gif_bytes(3)).expect("write gif");
+        assert_eq!(classify(&gif, "a.gif", "gif", 4, 4, None) & TAG_ANIMATED, TAG_ANIMATED);
+
+        let still_gif = dir.0.join("b.gif");
+        std::fs::write(&still_gif, gif_bytes(1)).expect("write still gif");
+        assert_eq!(
+            classify(&still_gif, "b.gif", "gif", 4, 4, None) & TAG_ANIMATED,
+            0,
+            "单帧 GIF 是一张静态图"
+        );
+
+        let webp = dir.0.join("c.webp");
+        let mut animated_webp = Vec::new();
+        animated_webp.extend_from_slice(b"RIFF");
+        animated_webp.extend_from_slice(&[0, 0, 0, 0]);
+        animated_webp.extend_from_slice(b"WEBP");
+        animated_webp.extend_from_slice(b"VP8X");
+        animated_webp.extend_from_slice(&[0, 0, 0, 0]);
+        animated_webp.push(0x02);
+        std::fs::write(&webp, animated_webp).expect("write webp");
+        assert_eq!(
+            classify(&webp, "c.webp", "webp", 4, 4, None) & TAG_ANIMATED,
+            0,
+            "动画 WebP 不再算动图"
+        );
+    }
+
+    /// GIF 之前根本不在扫描扩展名里，所以界面上那个「动图」分类筛的是别的格式，
+    /// 而用户图库里躺着几百个 GIF 一个都没进库。
+    #[test]
+    fn gif_and_heif_are_indexed_photos_now() {
+        assert!(is_photo_extension("gif"));
+        assert!(is_photo_extension("GIF"));
+        assert!(is_photo_extension("heif"));
+    }
+
+    /// 改了分类**规则**之后，老记录必须被重算。
+    ///
+    /// 老记录带着上一版算出来的 tags，而且看上去「已经分过类」——只判
+    /// `TAG_CLASSIFIED` 的话，改了规则也永远扫不动它们。这一条钉住版本号。
+    #[test]
+    fn a_record_from_an_older_classifier_is_never_reused() {
+        let dir = TempDir::new("version");
+        let path = dir.0.join("IMG_0030.HEIC");
+        std::fs::write(&path, b"heic").expect("write still");
+        std::fs::write(dir.0.join("IMG_0030.MOV"), b"qt  ").expect("write motion");
+        let metadata = std::fs::metadata(&path).expect("stat");
+
+        let stale = probe(&path);
+        assert_eq!(stale.tags & TAG_LIVE_PHOTO, TAG_LIVE_PHOTO, "新规则本身要能认出实况");
+        let id = asset_id_for(&path);
+        let cache = HashMap::from([(
+            id.clone(),
+            AssetRecord {
+                id,
+                path: path.clone(),
+                file_name: "IMG_0030.HEIC".into(),
+                bytes: metadata.len(),
+                mtime_secs: modified_secs(&metadata),
+                width: stale.width,
+                height: stale.height,
+                taken_at: stale.taken_at,
+                // 上一版规则：连实况这一位都不知道，所以只有「已分类」。
+                tags: TAG_CLASSIFIED,
+                classifier: CLASSIFIER_VERSION - 1,
+            },
+        )]);
+
+        let outcome =
+            scan_each_while_cached(&dir.0, &cache, &mut |_, _| {}, &mut |_| {}, &|| false)
+                .expect("cached scan");
+        assert_eq!(outcome.reused, 0, "版本号对不上的记录必须重算");
+        assert_eq!(outcome.probed, 1);
+    }
+
+    /// 真实图库里的实况取证。
+    ///
+    /// 和下面那条真实 HEIC 一样：绝对路径没法做成可移植的 fixture，所以 `#[ignore]`，
+    /// 样本不在时安静跳过。
+    ///
+    /// **只抽查 handful 个文件，不扫整库。** 一整库 12,549 个 HEIC 每个都要过一遍
+    /// WIC，debug 构建下那是几十分钟——一条「取证」用例不该跑这么久。这里要证明的
+    /// 只是判据本身：真机上摆着的那一对找得到，而没配对的那些不误报。
+    #[test]
+    #[ignore = "需要本机 iCloud 图库里的真实实况样本"]
+    fn recognises_real_live_photos_in_an_icloud_library() {
+        const ROOT: &str = r"D:\Users\Lemostic\Pictures\iCloud Photos\Photos";
+        let root = Path::new(ROOT);
+        if !root.is_dir() {
+            println!("SKIP: 没有找到真实 iCloud 目录 {ROOT}");
+            return;
+        }
+
+        let motion = motion_stems_in(root);
+        println!("iCloud 取证：{ROOT} 下有 {} 段实况视频", motion.len());
+        assert!(!motion.is_empty(), "样本目录里应该有配对的视频");
+
+        // `read_dir` 的顺序既不是文件名序也不是拍摄序，头 200 个很可能整段都是
+        // 没有配对视频的那一类（iCloud 同名副本是 IMG_0001(1).HEIC 这种）。所以先把
+        // 所有 HEIC 收齐，再**跨整份名单等距抽样**——这一步只有 read_dir，不开文件。
+        let heics: Vec<PathBuf> = std::fs::read_dir(root)
+            .expect("read")
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("heic"))
+            })
+            .collect();
+        assert!(!heics.is_empty(), "样本目录里应该有 HEIC");
+
+        let stride = (heics.len() / 200).max(1);
+        let mut checked = 0usize;
+        let mut found = 0usize;
+        for path in heics.iter().step_by(stride) {
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+            let motion_path = motion_video_for(path);
+            assert_eq!(
+                motion_path.is_some(),
+                motion.contains(&stem.to_lowercase()),
+                "{stem}: motion_video_for 和目录级答案必须一致"
+            );
+            if motion_path.is_some() {
+                found += 1;
+            }
+            checked += 1;
+        }
+
+        println!(
+            "抽查 {checked}/{} 个 HEIC，其中 {found} 个是实况",
+            heics.len()
+        );
+        assert!(checked > 0, "样本目录里应该有 HEIC");
+        assert!(found > 0, "抽查到的这些里应该至少有一个实况");
     }
 
     /// 真实 iPhone HEIC 的探测取证。

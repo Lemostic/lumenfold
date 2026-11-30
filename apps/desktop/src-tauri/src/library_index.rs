@@ -193,6 +193,7 @@ mod tests {
             height: 3000,
             taken_at: Some(1_699_999_000),
             tags: lumenfold_index::TAG_CLASSIFIED,
+            classifier: lumenfold_index::CLASSIFIER_VERSION,
         }
     }
 

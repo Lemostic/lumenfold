@@ -46,7 +46,7 @@ function LibraryViewImpl() {
   const tagFilter = useUi((s) => s.tagFilter);
 
   const assets = usePagedAssets({ sort, bucket: null, personId, tag: tagFilter });
-  const { ref, width, height } = useElementWidth<HTMLDivElement>();
+  const { ref, width } = useElementWidth<HTMLDivElement>();
 
   // 问题 3:网格模式双击弹 Lightbox。Lightbox 是 LibraryView 级的浮层,
   // 与下面哪个视图都没有位置耦合,这样切换 grid/wall 时 Lightbox 不会被打断。
@@ -142,16 +142,29 @@ function LibraryViewImpl() {
         </div>
       ) : null}
 
-      <div ref={ref} className="min-h-0 flex-1 overflow-hidden">
+      {/*
+        内容区留 12px 的边距。
+        照片紧贴着侧栏与检查器的边框时，边界混在照片里，分不清哪条线是界面、
+        哪条线是照片；而时间线与搜索结果都有这道边距，只有图库没有，
+        三个视图并排看过去就是同一个应用里三种不同的留白规矩。
+        骨架屏用的是同一个盒子，所以加载态与真实内容不会差出一截。
+
+        照片墙不适用：它是一块看片的舞台，铺满比留边更像回事。
+      */}
+      <div
+        ref={ref}
+        className={[
+          "min-h-0 flex-1 overflow-hidden",
+          layout === "grid" ? "px-3 pt-2 pb-3" : "",
+        ].join(" ")}
+      >
         {width === 0 ? null : assets.status === "loading" ? (
-          <div className="p-3">
-            <SkeletonGrid
-              columns={Math.max(1, Math.floor(width / (rowHeight * 1.4)))}
-              rowHeight={rowHeight}
-              gap={3}
-              viewportHeight={560}
-            />
-          </div>
+          <SkeletonGrid
+            columns={Math.max(1, Math.floor(width / (rowHeight * 1.4)))}
+            rowHeight={rowHeight}
+            gap={3}
+            viewportHeight={560}
+          />
         ) : assets.status === "error" ? (
           <ErrorState
             title={errorTitle(assets.raw)}
@@ -162,8 +175,6 @@ function LibraryViewImpl() {
         ) : layout === "wall" ? (
           <WallView
             assets={assets.assets}
-            width={width}
-            height={height}
             onEndReached={assets.more ? assets.loadMore : undefined}
             emptyState={empty}
             onActivate={(asset) => {
@@ -174,7 +185,6 @@ function LibraryViewImpl() {
         ) : (
           <JustifiedGrid
             assets={assets.assets}
-            width={width}
             rowHeight={rowHeight}
             showFilename={rowHeight >= 160}
             onEndReached={assets.more ? assets.loadMore : undefined}

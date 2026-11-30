@@ -3,7 +3,6 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -12,7 +11,8 @@ import { Check, FileImage, Flag, Star } from "@phosphor-icons/react";
 import { justifyRows, type JustifyMeasure } from "../lib/justified";
 
 import { thumbWidth } from "../state/library";
-import { TAG_ANIMATED, hasTag } from "../lib/types";
+import { TileBadge } from "../components/TileBadge";
+import { useElementWidth } from "../lib/useElementWidth";
 import { ui, useUi } from "../state/ui";
 import type { DemoAsset } from "../lib/fixtures";
 
@@ -40,7 +40,6 @@ interface GridItem {
 
 interface JustifiedGridProps {
   assets: DemoAsset[];
-  width: number;
   rowHeight: number;
   emptyState: ReactNode;
   /** 悬停显示文件名。空间紧张时关掉,省掉每格的渐变层 */
@@ -54,13 +53,12 @@ interface JustifiedGridProps {
 /**
  * 虚拟化 justified 网格。
  *
- * 只渲染视口内的行，行的位置由固定行高纯算术推出，不做 DOM 测量。
+ * 只渲染视口内的行，行的位置由行高纯算术推出，不做 DOM 测量。
  * 缩略图请求全部落在 lumen://thumb 上，由浏览器自己做缓存、解码与并发调度，
  * 宿主不逐张走 IPC，这是十万张滚动不掉帧的真正原因。
  */
 export function JustifiedGrid({
   assets,
-  width,
   rowHeight,
   emptyState,
   showFilename,
@@ -70,7 +68,14 @@ export function JustifiedGrid({
   const selected = useUi((s) => s.selected);
   const cursorId = useUi((s) => s.cursorId);
   const markMode = useUi((s) => s.markMode);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  /**
+   * 网格量自己的滚动容器，而不是让外层量好再传进来。
+   *
+   * 外层量到的是父盒子的宽度，里面还要减掉滚动条——差出来的那十几像素，
+   * 落到「每行正好铺满容器宽度」的排版上就是右端越界，或者多出一条
+   * 横向滚动条。自己量自己就没有这个差。
+   */
+  const { ref, inner, width } = useElementWidth<HTMLDivElement>();
 
   const items = useMemo<GridItem[]>(
     () =>
@@ -95,10 +100,24 @@ export function JustifiedGrid({
    */
   const idSet = useMemo(() => new Set(orderedIds), [orderedIds]);
 
+  /**
+   * 行高逐行不同，所以每行的高度必须由 `rows` 现算，不能写死一个常数。
+   *
+   * `getItemKey` 的**函数身份**是虚拟列表重算偏移量的触发条件：行集合变了
+   * （密度改了、翻页了、窗口窄了），这个函数就换了身份，虚拟列表据此把
+   * 全部测量重算一遍。用行首照片的 id 当键，键本身在同一次排版里是稳定的。
+   */
+  const getItemKey = useCallback((index: number) => rows[index]?.key ?? index, [rows]);
+  const estimateSize = useCallback(
+    (index: number) => (rows[index]?.height ?? rowHeight) + GAP,
+    [rows, rowHeight],
+  );
+
   const virtualizer = useVirtualizer({
     count: rows.length,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: () => rowHeight + GAP,
+    getScrollElement: () => inner.current,
+    getItemKey,
+    estimateSize,
     overscan: OVERSCAN,
   });
 
@@ -186,7 +205,7 @@ export function JustifiedGrid({
 
   return (
     <div
-      ref={scrollRef}
+      ref={ref}
       role="grid"
       aria-label="照片网格"
       aria-rowcount={rows.length}
@@ -311,12 +330,12 @@ const Tile = memo(function Tile({
       tabIndex={-1}
       onClick={onActivate}
       onDoubleClick={onDoubleClick}
+      data-selected={isSelected ? "true" : "false"}
       className={[
-        "group relative block shrink-0 overflow-hidden rounded-xs bg-sunken",
-        "transition-shadow duration-(--lf-duration-fast) ease-(--lf-ease)",
-        isSelected
-          ? "shadow-[0_0_0_2px_var(--lf-accent)]"
-          : "shadow-[0_0_0_1px_var(--lf-border)]",
+        "lf-tile group relative block shrink-0 overflow-hidden rounded-xs bg-sunken",
+        // 键盘光标用 outline，和选中用的 box-shadow 是两套，
+        // 所以两者同框时不会互相盖掉——之前 outline-offset 只有 1px，
+        // 压在那道 2px 琥珀环上几乎看不见。
         isCursor ? "outline-2 outline-offset-1 outline-(--lf-focus)" : "outline-none",
       ].join(" ")}
       // 同理：格子的宽高是传进来的数字，不需要重新测量。
@@ -345,21 +364,21 @@ const Tile = memo(function Tile({
       {markMode && isSelected ? (
         <span
           aria-hidden="true"
-          className="absolute right-1.5 bottom-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-accent-ink"
+          className="lf-tile-badge absolute right-1.5 bottom-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-accent-ink"
         >
           <Check size={10} weight="bold" />
         </span>
       ) : null}
 
-      {!isSelected && asset.flagged ? (
-        <span aria-hidden="true" className="absolute top-1.5 left-1.5 text-accent">
-          <Flag size={12} weight="fill" />
-        </span>
-      ) : null}
-
-      {!isSelected && asset.rating > 0 ? (
-        <span aria-hidden="true" className="absolute top-1.5 left-1.5 text-accent">
-          <Star size={12} weight="fill" />
+      {/*
+        旗标和星级共用左上角。之前它们各自绝对定位在同一个点上，
+        一张照片同时有旗标和评分时，两个图标严丝合缝地叠在一起——
+        只看得到星级，旗标直接消失。用一个 flex 容器并排放。
+      */}
+      {!isSelected && (asset.flagged || asset.rating > 0) ? (
+        <span aria-hidden="true" className="lf-tile-badge absolute top-1.5 left-1.5 flex items-center gap-1 text-accent">
+          {asset.flagged ? <Flag size={12} weight="fill" /> : null}
+          {asset.rating > 0 ? <Star size={12} weight="fill" /> : null}
         </span>
       ) : null}
 
@@ -368,14 +387,7 @@ const Tile = memo(function Tile({
         这张图本来就是不动的。位置挑右上角：左上角归旗标/星级，
         右下角归标记模式的勾选，底部整条归悬停时的文件名。
       */}
-      {hasTag(asset.tags, TAG_ANIMATED) ? (
-        <span
-          aria-hidden="true"
-          className="absolute top-1.5 right-1.5 rounded-xs bg-black/65 px-1 py-px text-[10px] leading-tight font-medium text-white"
-        >
-          动图
-        </span>
-      ) : null}
+      <TileBadge asset={asset} />
 
       {markMode && !isSelected ? (
         // 和照片墙一样：未标记的格子也要让用户知道单击是加标记。

@@ -14,9 +14,9 @@ const SIZE_CLASS: Record<Size, string> = {
 };
 
 const VARIANT_CLASS: Record<Variant, string> = {
-  // 主按钮:实心强调色 + 深色文字
+  // 主按钮:实心强调色 + 深色文字。内高光让它读起来是一块实体,不是一个色块。
   primary:
-    "bg-accent text-accent-ink hover:bg-accent-hover active:bg-accent-active active:translate-y-px disabled:hover:bg-accent",
+    "bg-accent text-accent-ink shadow-[inset_0_1px_0_rgb(255_255_255/0.18)] hover:bg-accent-hover active:bg-accent-active active:translate-y-px disabled:hover:bg-accent",
   secondary:
     "bg-surface-2 text-ink border border-line hover:bg-surface-3 hover:border-line-strong active:translate-y-px",
   ghost: "text-ink-2 hover:bg-surface-2 hover:text-ink active:translate-y-px",
@@ -46,7 +46,8 @@ export function Button({
       type={type}
       className={[
         "inline-flex shrink-0 items-center justify-center rounded-md font-medium",
-        "transition-colors duration-(--lf-duration-fast) ease-(--lf-ease)",
+        // lf-press 而不是 transition-colors:active 位移需要 transform 参与过渡。
+        "lf-press",
         "disabled:cursor-not-allowed disabled:opacity-45 disabled:active:translate-y-0",
         SIZE_CLASS[size],
         VARIANT_CLASS[variant],
@@ -91,7 +92,7 @@ export function IconButton({
       aria-pressed={active}
       className={[
         "inline-flex shrink-0 items-center justify-center rounded-md",
-        "transition-colors duration-(--lf-duration-fast) ease-(--lf-ease) active:translate-y-px",
+        "lf-press active:translate-y-px",
         active ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-surface-2 hover:text-ink",
         "disabled:cursor-not-allowed disabled:opacity-45",
         ICON_SIZE_CLASS[size],

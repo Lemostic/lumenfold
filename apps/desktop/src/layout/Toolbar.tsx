@@ -1,19 +1,17 @@
 import { useCallback } from "react";
-import {
-  ArrowsDownUp,
-  GridFour,
-  MagnifyingGlass,
-  SidebarSimple,
-  SquaresFour,
-} from "@phosphor-icons/react";
+import { ArrowsDownUp, GridFour, MagnifyingGlass, SidebarSimple, SquaresFour } from "@phosphor-icons/react";
 import { Slider } from "../components/Slider";
 import { Button, IconButton } from "../components/Button";
 import { Switch } from "../components/Switch";
+import { Segmented } from "../components/Segmented";
+import { Select } from "../components/Select";
 import { BatchBar } from "../components/BatchBar";
 import { useBatch } from "../state/batch";
 import {
   ROW_HEIGHT_RANGE,
+  ROW_HEIGHT_STEP,
   WALL_CELL_RANGE,
+  WALL_CELL_STEP,
   ui,
   useUi,
 } from "../state/ui";
@@ -28,6 +26,13 @@ const SORT_LABEL: Record<SortKey, string> = {
 };
 
 const SORT_ORDER: SortKey[] = ["taken-desc", "taken-asc", "name", "size", "rating"];
+
+const SORT_OPTIONS = SORT_ORDER.map((key) => ({ value: key, label: SORT_LABEL[key] }));
+
+const LAYOUT_OPTIONS = [
+  { value: "grid" as const, label: "网格", icon: <GridFour size={13} /> },
+  { value: "wall" as const, label: "照片墙", icon: <SquaresFour size={13} /> },
+];
 
 /**
  * 工具栏。
@@ -89,89 +94,70 @@ export function Toolbar({ onLibraryChanged }: { onLibraryChanged(): void }) {
   }
 
   return (
-    <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line bg-surface px-3">
-      {/* 视图切换只在侧边栏出现一次。工具栏不再重复同一组入口。 */}
-      <label className="inline-flex items-center gap-1.5 text-xs text-ink-3">
-        <ArrowsDownUp size={14} />
-        <span className="sr-only">排序方式</span>
-        <select
-          value={sort}
-          onChange={(event) => ui.setSort(event.currentTarget.value as SortKey)}
-          className="cursor-pointer rounded-md border border-transparent bg-transparent py-1 pr-1 pl-1.5 text-xs text-ink-2 transition-colors hover:border-line hover:bg-surface-2 hover:text-ink focus-visible:border-line-strong"
-        >
-          {SORT_ORDER.map((key) => (
-            <option key={key} value={key}>
-              {SORT_LABEL[key]}
-            </option>
-          ))}
-        </select>
-      </label>
+    <div className="lf-panel-top flex h-11 shrink-0 items-center gap-2.5 border-b border-line bg-surface px-3">
+      {/*
+        排序原来是原生 <select>。原生控件的下拉箭头、点击热区和行高都由 WebView2 决定，
+        和两侧自绘的 6px 控件并排放着时明显不属于同一个界面，而且弹出来的是系统菜单
+        而不是本应用的颜色体系。换成自绘下拉，键盘语义在组件里补齐。
+      */}
+      <Select
+        label="排序方式"
+        icon={<ArrowsDownUp size={14} />}
+        value={sort}
+        options={SORT_OPTIONS}
+        onChange={(next) => ui.setSort(next)}
+        width="10.5rem"
+      />
 
-      <div className="h-5 w-px bg-line" />
+      <div aria-hidden="true" className="h-4 w-px bg-line" />
 
-      <div
-        role="group"
-        aria-label="浏览方式"
-        className="flex items-center rounded-md border border-line p-0.5"
-      >
-        <button
-          type="button"
-          aria-pressed={layout === "grid"}
-          onClick={() => ui.setLayout("grid")}
-          className={[
-            "inline-flex h-6 items-center gap-1 rounded-xs px-1.5 text-xs transition-colors",
-            layout === "grid"
-              ? "bg-surface-3 text-ink"
-              : "text-ink-3 hover:bg-surface-2 hover:text-ink-2",
-          ].join(" ")}
-        >
-          <GridFour size={13} />
-          网格
-        </button>
-        <button
-          type="button"
-          aria-pressed={layout === "wall"}
-          onClick={() => ui.setLayout("wall")}
-          className={[
-            "inline-flex h-6 items-center gap-1 rounded-xs px-1.5 text-xs transition-colors",
-            layout === "wall"
-              ? "bg-surface-3 text-ink"
-              : "text-ink-3 hover:bg-surface-2 hover:text-ink-2",
-          ].join(" ")}
-        >
-          <SquaresFour size={13} />
-          照片墙
-        </button>
-      </div>
+      <Segmented
+        label="浏览方式"
+        value={layout}
+        options={LAYOUT_OPTIONS}
+        onChange={(next) => ui.setLayout(next)}
+        shape="panel"
+      />
 
       {layout === "wall" ? (
         <>
+          {/*
+            格子滑块调的是流条里缩略图的高度。
+            它以前写着「格子」却没有任何一处读这个值——拖动它，界面不会有
+            任何反应。一个不接线的控件比没有控件更糟：用户会以为软件卡住了。
+          */}
           <Slider
             label="格子"
             value={wallCell}
             min={WALL_CELL_RANGE.min}
             max={WALL_CELL_RANGE.max}
-            step={16}
-            valueText={`${wallCell}`}
+            step={WALL_CELL_STEP}
+            valueText={`${wallCell} px`}
             onChange={ui.setWallCell}
           />
+          {/*
+            这个按钮以前也只是一个状态位，没有任何视图读它。
+            现在它真的把流条按拍摄月份断开——「这一批是什么时候拍的」
+            在一条几百张的长流里是看不出来的。
+            文案写成动作，与界面里其它按钮一致。
+          */}
           <Button
             size="sm"
             variant="ghost"
             aria-pressed={wallGroups}
             onClick={() => ui.setWallGroups(!wallGroups)}
           >
-            {wallGroups ? "按月份分组" : "不分组"}
+            {wallGroups ? "不按月份分组" : "按月份分组"}
           </Button>
         </>
       ) : (
         <Slider
-          label="密度"
+          label="行高"
           value={rowHeight}
           min={ROW_HEIGHT_RANGE.min}
           max={ROW_HEIGHT_RANGE.max}
-          step={20}
-          valueText={`${rowHeight}`}
+          step={ROW_HEIGHT_STEP}
+          valueText={`${rowHeight} px`}
           onChange={ui.setRowHeight}
         />
       )}

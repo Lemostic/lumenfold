@@ -59,7 +59,8 @@ export function TitleBar({ scanning }: TitleBarProps) {
     <header
       data-tauri-drag-region
       className={[
-        "drag-region relative flex h-12 shrink-0 items-center gap-3 border-b border-line bg-surface",
+        "drag-region lf-panel-top relative flex h-(--lf-chrome-titlebar) shrink-0",
+        "items-center gap-2 border-b border-line bg-surface",
         IS_MAC ? "pl-[72px]" : "pl-3",
       ].join(" ")}
     >
@@ -76,18 +77,24 @@ export function TitleBar({ scanning }: TitleBarProps) {
       ) : (
         <div className="no-drag mx-auto w-full max-w-[520px] px-2">
           <div className="relative">
-            <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-ink-3">
-              <MagnifyingGlass size={15} />
+            <span className="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-ink-3">
+              <MagnifyingGlass size={14} />
             </span>
             <button type="button" onClick={() => ui.setView("search")} aria-label="打开照片搜索"
-              className="flex h-9 w-full items-center rounded-lg border border-line bg-surface-2 pr-3 pl-9 text-left text-sm text-ink-3 transition-colors hover:bg-surface-3 focus-visible:border-line-strong">
-              <span className="truncate">{query || "输入一段描述搜索照片：大合照"}</span>
+              className="lf-press flex h-7 w-full items-center rounded-md border border-line bg-surface-2 pr-2.5 pl-8 text-left text-xs text-ink-3 hover:border-line-strong hover:bg-surface-3 hover:text-ink-2">
+              {/*
+                文案只说今天真的做得到的事：按文件名与所在目录搜索。
+                以前这里写的是「输入一段描述搜索照片：大合照」——语义检索
+                还没落地，照着这句话敲的人只会得到一个空结果，而那是
+                界面先许了一个它兑不了的愿。
+              */}
+              <span className="truncate">{query || "搜索文件名或目录"}</span>
             </button>
           </div>
         </div>
       )}
 
-      <div className="no-drag ml-auto flex shrink-0 items-center gap-1">
+      <div className="no-drag ml-auto flex shrink-0 items-center gap-0.5">
         <IconButton
           label={theme === "dark" ? "切换到亮色主题" : "切换到暗色主题"}
           onClick={() => ui.setTheme(theme === "dark" ? "light" : "dark")}
@@ -103,7 +110,12 @@ export function TitleBar({ scanning }: TitleBarProps) {
         </IconButton>
 
         {appWindow && !IS_MAC ? (
-          <div className="ml-1 flex items-center">
+          /*
+            窗口按钮撑满整条标题栏高度、悬停不圆角。
+            这三点合起来才像系统原生控件；留 4px 内缩再给个圆角悬停底，
+            它就读起来像一个恰好排在右上角的普通应用按钮。
+          */
+          <div className="ml-1 flex h-full items-stretch">
             <WindowControl label="最小化" onClick={() => void appWindow.minimize()}>
               <Minus size={14} weight="bold" />
             </WindowControl>
@@ -140,7 +152,7 @@ function BrandMark() {
   return (
     <span className="flex items-center gap-2 pr-1">
       {/* 产品标记：一个被折起的光栅角，不是装饰性插画 */}
-      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" className="text-accent">
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" className="text-accent">
         <path d="M1 13.5 13.5 1" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
         <path
           d="M8.5 13.5 13.5 8.5"
@@ -150,7 +162,7 @@ function BrandMark() {
           opacity="0.55"
         />
       </svg>
-      <span className="text-sm font-medium tracking-tight text-ink">Lumenfold</span>
+      <span className="text-xs font-medium tracking-tight text-ink">Lumenfold</span>
     </span>
   );
 }
@@ -173,9 +185,11 @@ function WindowControl({
       title={label}
       onClick={onClick}
       className={[
-        "flex h-8 w-10 items-center justify-center rounded-md text-ink-2",
-        "transition-colors duration-(--lf-duration-fast) hover:text-ink",
-        danger ? "hover:bg-danger hover:text-accent-ink" : "hover:bg-surface-2",
+        "flex w-11 items-center justify-center text-ink-2",
+        "lf-press",
+        // 贴边控件不圆角：悬停底色一直铺到标题栏上下边，
+        // 一个圆角的底色会在这条边上露出两个缺口。
+        danger ? "hover:bg-danger hover:text-accent-ink" : "hover:bg-surface-2 hover:text-ink",
       ].join(" ")}
     >
       {children}

@@ -255,7 +255,6 @@ export function SearchView() {
               <div className="min-h-0 flex-1">
                 <JustifiedGrid
                   assets={assets.slice(0, PAGE_SIZE)}
-                  width={width}
                   rowHeight={rowHeight}
                   showFilename
                   emptyState={null}
