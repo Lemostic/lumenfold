@@ -93,6 +93,21 @@ fn engine_cell() -> &'static Mutex<Option<Engine>> {
     ENGINE.get_or_init(|| Mutex::new(None))
 }
 
+/// 随包发的 ONNX Runtime 在各平台下的文件名。
+///
+/// 同一样东西在三个平台有三种惯例：`onnxruntime.dll`、`libonnxruntime.so`、
+/// `libonnxruntime.dylib`。写死一个名字，另外两个平台就找不到随包的运行时，
+/// 画质增强会一直报「不可用」——而包其实带了它。
+fn runtime_file_name() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "onnxruntime.dll"
+    } else if cfg!(target_os = "macos") {
+        "libonnxruntime.dylib"
+    } else {
+        "libonnxruntime.so"
+    }
+}
+
 /// 把随包发的 ONNX Runtime 位置告诉 ort。
 ///
 /// 必须在**任何** ort 调用之前执行：`load-dynamic` 是在第一次建 session 时才去
@@ -104,7 +119,7 @@ pub fn install_runtime_path<R: tauri::Runtime>(
         .path()
         .resource_dir()
         .map_err(|err| LumenError::io(format!("cannot resolve the resource dir: {err}")))?
-        .join("onnxruntime.dll");
+        .join(runtime_file_name());
     if !path.exists() {
         return Err(LumenError::io(format!(
             "随包的 ONNX Runtime 不在 {} —— 画质增强因此不可用；其余功能不受影响",

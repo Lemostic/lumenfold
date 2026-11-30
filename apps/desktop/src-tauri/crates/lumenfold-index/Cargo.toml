@@ -24,9 +24,10 @@ walkdir = "2.5"
 # crate keeps no other serde dependency and this one is deliberately featureless
 # `std` — a persisted index that changes shape is a bug, not a migration.
 serde = { version = "1", features = ["derive"] }
-
 # HEIC 的尺寸和拍摄时间：`image` 没有 HEIF 解码器，`probe()` 只能读到 0x0。
 # WIC 是系统自带的编解码层，不引入任何需要编译的原生依赖（详见该 crate 的模块文档）。
-# 只在 Windows 上挂载；其他平台由 lumenfold-wic 的空实现补上，调用方不写 `cfg`。
-[target.'cfg(target_os = "windows")'.dependencies]
+#
+# 这个依赖是**无条件**的：该 crate 自己在非 Windows 目标上编译出一个返回
+# `None` 的空实现，所以调用方不需要 `cfg` 分支——调用方一旦写成有条件的，
+# 依赖却只挂在 Windows 的依赖段里，Linux/macOS 上就会编译不过。
 lumenfold-wic = { path = "../lumenfold-wic" }

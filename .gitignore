@@ -7,10 +7,14 @@ dist-ssr/
 apps/desktop/src-tauri/target/
 apps/desktop/src-tauri/gen/
 
+# 本地构建产物（Linux 上另指定 CARGO_TARGET_DIR 用的目录，几 GB）
+/.build-target/
+
 # Editor
 .vscode/*
 !.vscode/extensions.json
 .idea/
+.openidea/
 .DS_Store
 *.suo
 *.ntvs*

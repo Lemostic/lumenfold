@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": ["deb", "rpm"],
+    "category": "Photography",
+    "resources": {
+      "resources/onnxruntime.dll": null,
+      "resources/libonnxruntime.so": "libonnxruntime.so"
+    },
+    "linux": {
+      "deb": {
+        "depends": ["libstdc++6"],
+        "desktopTemplate": "linux/Lumenfold.desktop"
+      }
+    }
+  }
+}

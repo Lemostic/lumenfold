@@ -22,20 +22,18 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TAURI_DIR = join(ROOT, "apps", "desktop", "src-tauri");
 const CONF_PATH = join(TAURI_DIR, "tauri.conf.json");
 
-/** 各平台可能产出的安装包后缀。够用即可，不追求覆盖 Tauri 的全部 target。 */
-const INSTALLER_EXT = new Set([
-  ".msi",
-  ".exe",
-  ".dmg",
-  ".deb",
-  ".rpm",
-  ".appimage",
-  ".gz",
-  ".app",
-]);
+/**
+ * 各平台可能产出的安装包后缀。够用即可，不追求覆盖 Tauri 的全部 target。
+ *
+ * 不收 `.gz` / `.xz` / `.zst` 这类压缩后缀：它们是**封装格式**而不是安装包格式。
+ * Linux 的 deb 打包会在包旁边留下一个解包目录（`xxx.deb/`），里面的
+ * `control.tar.gz`、`data.tar.gz` 会被扫成两个「安装包」，一个包就报出三个产物。
+ */
+const INSTALLER_EXT = new Set([".msi", ".exe", ".dmg", ".deb", ".rpm", ".appimage", ".app"]);
 
 /** 主程序本体，不算安装包，但体积最能说明前端资源嵌进去没有。 */
-const BINARY_NAME = "lumenfold-desktop.exe";
+const BINARY_NAME =
+  process.platform === "win32" ? "lumenfold-desktop.exe" : "lumenfold-desktop";
 
 function fail(message) {
   console.error(`\n✗ ${message}\n`);

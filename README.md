@@ -109,6 +109,18 @@ pnpm tauri build
 
 Windows 上 Rust 走 MSVC 链接器，需要 Visual Studio Build Tools。系统需要装有 WebView2 运行时，多数 Windows 10/11 已预装。
 
+Linux 上的产物格式由 `apps/desktop/src-tauri/tauri.linux.conf.json` 单独指定（目前是 `.deb`），
+该文件按 RFC 7396 与主配置合并，所以只写 Linux 与 Windows 的差异项。随包的 ONNX Runtime
+两个平台各有一份同款动态库，只是命名惯例不同（Windows 的 `onnxruntime.dll`、Linux 的
+`libonnxruntime.so`），由 `enhance::install_runtime_path` 按平台挑选。
+
+Debian / Ubuntu 上的系统依赖：
+
+```bash
+sudo apt install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev \
+  librsvg2-dev libayatana-appindicator3-dev patchelf
+```
+
 ### 测试
 
 ```bash
