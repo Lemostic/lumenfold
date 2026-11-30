@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { bridge, describeError, hostAvailable } from "../lib/ipc";
+import { isResourceUrl, resourceUrl } from "../lib/resourceUrl";
 import {
   DEMO_ASSETS,
   DEMO_METADATA,
@@ -206,33 +207,53 @@ export function thumbWidth(desired: number): number {
 /**
  * 缩略图地址。走自定义协议而不是 IPC，浏览器自己做缓存与并发调度。
  *
- * **必须是 `http://`，不能写 `lumen://`。**
+ * **源的形式按平台走，不能写死。**
  *
- * WebView2 不认自定义协议，wry 的做法是把它们映射到
- * `http://<协议名>.localhost/`，再用 `WebResourceRequested` 按
- * `http://lumen.*` 这个过滤器拦下来。关键在于：**这个改写只发生在顶层导航
- * （wry 里 `WebviewBuilder::build` 对初始 URL 做的替换），子资源不经过它。**
+ * wry 对自定义协议的处理分两种（见 tauri 的 `protocol::origin` 与
+ * `scripts/core.js`）：
  *
- * 所以 `<img src="lumen://localhost/thumb/abc">` 这种写法，WebView2 拿到的是一个
- * 不认识的协议，直接判为加载失败——请求连 Rust 都到不了，屏幕上只剩一个破图。
- * 写成 http 源，WebView2 才会按 `http://lumen.*` 发起请求并被 wry 拦下来，
- * 到 handler 手上时又被还原成 `lumen://localhost/thumb/abc`，正好是解析器认识的形状。
- * Tauri 自己的 `convertFileSrc` 也是产出这个形式，原因一样。
+ * * **Windows / Android**：`http://<协议名>.localhost/`。WebView2 不认自定义协议，
+ *   wry 把它们改写成 http 源，再用 `WebResourceRequested` 按 `http://lumen.*`
+ *   这个过滤器拦下来，到 handler 手上时又还原成 `lumen://localhost/...`。
+ * * **Linux / macOS**：`lumen://localhost/`，交给 WebKitGTK / WKWebView 自带的
+ *   自定义协议处理器。
  *
- * 对应的 CSP 必须在 `img-src` 里放行 `http://lumen.localhost`（改写后的真实源），
- * 只写 `lumen:` 不够——CSP 是按浏览器实际请求的那个 URL 来匹配的。
+ * 写死 Windows 那一种，Linux 上每一张缩略图都会失败：WebKitGTK 把它当成一次
+ * 真正的 HTTP 请求，去找一个不存在的主机，请求连 Rust 都到不了，格子里就只剩
+ * 一个「无法解码」占位。源从 Tauri 的 `convertFileSrc` 拿，它按平台给对的形式。
+ *
+ * 对应的 CSP 必须两种都放行：Windows 上是 `img-src` 里的 `http://lumen.localhost`，
+ * Linux 上是 `lumen:`——CSP 是按浏览器实际请求的那个 URL 来匹配的。
  */
 function thumbnailUrl(asset: Pick<AssetSummary, "id">, width: number): string {
-  return `http://lumen.localhost/thumb/${asset.id}?w=${thumbWidth(width)}`;
+  return resourceUrl("thumb", asset.id, `w=${thumbWidth(width)}`);
 }
 
 /** Native-size source URL for the photo wall and Lightbox. Demo assets keep
  * their remote placeholder URL because there is no host protocol in a browser. */
 export function originalUrlFor(asset: Pick<DemoAsset, "id" | "thumbUrl">): string {
-  if (asset.thumbUrl.startsWith("http://lumen.localhost/thumb/")) {
-    return asset.thumbUrl.replace(/http:\/\/lumen\.localhost\/thumb\/[^?]+(?:\?[^?]*)?/, `http://lumen.localhost/full/${asset.id}`);
-  }
-  return asset.thumbUrl;
+  if (!isResourceUrl(asset.thumbUrl)) return asset.thumbUrl;
+  return resourceUrl("full", asset.id);
+}
+/**
+ * 实况照片那段短视频的地址，交给 `<video>` 用。
+ *
+ * # 为什么要单独一条路由，而不是复用 `full`
+ *
+ * `full` 会按 `FULL_IMAGE_MAX_LONG_EDGE` 重编码成一张图；实况要的是**原样的那段
+ * 视频字节**——重编码既做不到，也会把 HEVC 变成 WebView2 未必认的格式。
+ *
+ * # 演示图库没有这一段
+ *
+ * 演示资产没有协议路由，返回 `null`。调用方据此不渲染播放器，而不是渲染一个永远
+ * 转圈的 `<video>`。
+ *
+ * CSP 必须放行 `media-src` 里的 `lumen:` 与 `http://lumen.localhost`：`img-src`
+ * 那条不覆盖 `<video>`，少了它浏览器会直接把请求拦掉，连 Rust 都到不了。
+ */
+export function motionUrlFor(asset: Pick<DemoAsset, "id" | "thumbUrl">): string | null {
+  if (!isResourceUrl(asset.thumbUrl)) return null;
+  return resourceUrl("motion", asset.id);
 }
 
 /** 用一组目录替换图库并重扫。增、删、改顺序都走这一条。 */

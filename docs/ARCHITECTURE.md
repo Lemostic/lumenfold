@@ -47,7 +47,9 @@ flowchart LR
 
 ### 关键决策：缩略图不走 IPC
 
-缩略图通过 Tauri 自定义协议 `http://lumen.localhost/thumb/<hash>` 提供，**不逐张走 Tauri Command**。这样浏览器自身的图片缓存、解码、内存回收、并发请求调度全部生效。
+缩略图通过 Tauri 自定义协议提供，**不逐张走 Tauri Command**。这样浏览器自身的图片缓存、解码、内存回收、并发请求调度全部生效。
+
+源的**形式按平台不同**：Windows / Android 上是 `http://lumen.localhost/thumb/<hash>`（WebView2 不认自定义协议，wry 把它改写成 http 源再拦下来），Linux / macOS 上是 `lumen://localhost/thumb/<hash>`（WebKitGTK / WKWebView 自带协议处理器）。前端不自己判断平台，而是用 Tauri 注入的 `convertFileSrc` 取当前平台的形式——写死成 Windows 那一种，Linux 上每一张缩略图都会失败（格子里只剩「无法解码」占位）。CSP 两种都要放行。
 
 虚拟滚动不掉帧靠的是这一条，而不是靠优化 Rust。
 

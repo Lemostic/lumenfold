@@ -9,6 +9,8 @@
     "dev": "vite",
     "build": "tsc --noEmit -p tsconfig.json && vite build",
     "preview": "vite preview",
+    "test:resource-url": "node scripts/resource-url.test.mjs",
+    "test": "pnpm test:resource-url",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
