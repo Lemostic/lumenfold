@@ -8,6 +8,7 @@ import {
 } from "@phosphor-icons/react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { Button } from "./Button";
+import { Select } from "./Select";
 import {
   discoverLibraries,
   rescan,
@@ -16,6 +17,11 @@ import {
 } from "../state/library";
 import { describeError, hostAvailable } from "../lib/ipc";
 import type { DiscoveryReport, LibraryStats } from "../lib/types";
+
+const DEPTH_OPTIONS = [2, 3, 4, 5, 6].map((value) => ({
+  value: String(value),
+  label: `${value} 层`,
+}));
 
 /**
  * 图库目录管理。
@@ -182,20 +188,16 @@ export function LibraryPanel({ stats }: { stats: AsyncResource<LibraryStats> }) 
           相册的根目录往往自己一张都不放，全在它下面。
         </p>
         <div className="mt-2.5 flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-1.5 text-xs text-ink-2">
-            往下找
-            <select
-              value={depth}
-              onChange={(event) => setDepth(Number(event.currentTarget.value))}
-              className="h-7 rounded-md border border-line bg-surface-2 px-1.5 text-xs text-ink"
-            >
-              {[2, 3, 4, 5, 6].map((value) => (
-                <option key={value} value={value}>
-                  {value} 层
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="flex items-center gap-1.5 text-xs text-ink-2">
+            <span>往下找</span>
+            <Select
+              label="目录遍历层数"
+              value={String(depth)}
+              options={DEPTH_OPTIONS}
+              onChange={(next) => setDepth(Number(next))}
+              width="5.25rem"
+            />
+          </div>
           <Button
             size="sm"
             disabled={busy}

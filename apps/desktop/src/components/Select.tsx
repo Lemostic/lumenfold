@@ -131,7 +131,7 @@ export function Select<T extends string>({
         onKeyDown={onKeyDown}
         style={width ? { width } : undefined}
         className={[
-          "lf-press inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs",
+          "lf-press inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs tracking-[0.015em]",
           open
             ? "border-line-strong bg-surface-3 text-ink"
             : "border-line bg-surface-2 text-ink-2 hover:border-line-strong hover:bg-surface-3 hover:text-ink",

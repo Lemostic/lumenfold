@@ -57,7 +57,19 @@ export function PeopleView() {
 
   return (
     <div className="h-full min-h-0 overflow-y-auto scroll-area">
-      <div className="mx-auto w-full max-w-[1400px] px-4 py-4">
+      <div className="mx-auto w-full max-w-[1400px] px-6 py-5">
+        <header className="mb-4 flex items-baseline justify-between gap-3">
+          <div className="flex items-baseline gap-2.5">
+            <h1 className="text-lg font-semibold tracking-tight text-ink">人物</h1>
+            {people.status === "ready" ? (
+              <span className="tabular text-xs text-ink-3">
+                {formatCount(clusters.length)} 个聚类
+              </span>
+            ) : null}
+          </div>
+          <p className="text-xs text-ink-3">点击人物卡片查看其全部照片，悬停可重命名。</p>
+        </header>
+
         <AnalysisBar
           progress={analysis.progress}
           error={analysis.error}
@@ -184,23 +196,28 @@ function PersonCard({
       <button
         type="button"
         onClick={() => ui.openPerson(person.id)}
-        className="flex w-full flex-col items-start rounded-md border border-line bg-surface p-2 text-left lf-press hover:border-line-strong hover:bg-surface-2 active:translate-y-px"
+        className="flex w-full flex-col items-start rounded-lg border border-line bg-surface p-2 text-left lf-press hover:border-line-strong hover:bg-surface-2 hover:shadow-panel active:translate-y-px"
       >
-        <span className="block w-full overflow-hidden rounded-sm bg-sunken" style={{ height: COVER }}>
+        <span className="block w-full overflow-hidden rounded-md bg-sunken" style={{ height: COVER }}>
           {cover ? (
             <FaceCrop src={cover.thumbUrl} box={person.coverBox} size={COVER} aspect={coverAspect} />
           ) : (
             <span className="flex h-full w-full items-center justify-center text-ink-3">
-              <UserCircle size={26} />
+              <UserCircle size={28} />
             </span>
           )}
         </span>
-        <span className="mt-2 w-full truncate text-sm font-medium text-ink">
+        <span
+          className={[
+            "mt-2 w-full truncate text-sm font-medium",
+            person.name ? "text-ink" : "text-ink-2",
+          ].join(" ")}
+        >
           {person.name ?? "未命名人物"}
         </span>
         <span className="tabular mt-0.5 text-2xs text-ink-3">
           {formatCount(person.faceCount)} 张人脸
-          <span className="mx-1 text-ink-3">·</span>
+          <span className="mx-1 text-ink-disabled">·</span>
           {formatCount(person.assetCount)} 张照片
         </span>
       </button>
@@ -209,7 +226,7 @@ function PersonCard({
         aria-label={person.name ? `重命名 ${person.name}` : "给这个人物命名"}
         title="重命名"
         onClick={onRename}
-        className="absolute top-3 right-3 flex h-6 w-6 items-center justify-center rounded-md bg-overlay text-ink opacity-0 lf-press hover:bg-surface-3 group-hover:opacity-100 focus-visible:opacity-100"
+        className="lf-press absolute top-3.5 right-3.5 flex h-6 w-6 items-center justify-center rounded-md border border-line-strong bg-popover/90 text-ink opacity-0 shadow-panel backdrop-blur-sm hover:border-accent-line hover:text-accent group-hover:opacity-100 focus-visible:opacity-100"
       >
         <PencilSimple size={13} />
       </button>

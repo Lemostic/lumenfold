@@ -56,24 +56,24 @@ export function BatchBar({
 
 
   return (
-    <div className="flex h-11 shrink-0 items-center gap-2 border-b border-line bg-surface px-3">
-      <span className="tabular text-xs font-medium text-ink">
+    <div className="lf-panel-top flex h-(--lf-chrome-toolbar) shrink-0 items-center gap-2 border-b border-accent-line/60 bg-surface px-3">
+      <span className="tabular inline-flex items-center rounded-md border border-accent-line bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent">
         已标记 {formatCount(selectedCount)} 项
       </span>
 
-      <div className="h-5 w-px bg-line" />
+      <div aria-hidden="true" className="chrome-divider-v" />
 
       {awaitingConfirm ? (
         <>
           <span className="text-xs text-danger">
             删除后照片会进回收站，{formatCount(selectedCount)} 项都要删掉。
           </span>
-          <div className="h-5 w-px bg-line" />
+          <div aria-hidden="true" className="chrome-divider-v" />
           <Button size="sm" variant="danger" disabled={busy} onClick={onConfirm}>
             确认删除 {formatCount(selectedCount)} 项
           </Button>
           <Button size="sm" variant="ghost" disabled={busy} onClick={onCancelConfirm}>
-            算了
+            取消
           </Button>
         </>
       ) : (
@@ -102,10 +102,11 @@ export function BatchBar({
             icon={<Trash size={13} />}
             disabled={busy}
             onClick={onDelete}
+            className="hover:text-danger"
           >
             删除
           </Button>
-          <div className="h-5 w-px bg-line" />
+          <div aria-hidden="true" className="chrome-divider-v" />
           <Button size="sm" variant="ghost" disabled={busy} onClick={onSelectAll}>
             全选
           </Button>
@@ -133,17 +134,14 @@ export function BatchBar({
         取消标记
       </Button>
 
-      {/*
-        标记模式开关必须在 BatchBar 里再放一份:有选中项时 Toolbar 整条被本条
-        替掉,用户在 BatchBar 上看不到原 Toolbar 的开关,就没路径退出标记模式。
-        用 Switch 与 Toolbar 保持视觉一致。
-      */}
+      <div aria-hidden="true" className="chrome-divider-v" />
+
       <Switch
         label="切换标记模式"
         on={markMode}
         onChange={onToggleMarkMode}
         onLabel="标记模式"
-        offLabel="浏览模式"
+        offLabel="标记模式"
       />
     </div>
   );

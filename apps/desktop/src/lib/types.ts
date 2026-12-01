@@ -170,7 +170,7 @@ export const TAG_META: readonly {
   {
     id: "panorama",
     label: "全景",
-    hint: "长边至少是短边的 2.5 倍。竖幅全景同样算。</br>",
+    hint: "长边至少是短边的 2.5 倍。竖幅全景同样算。",
     bit: TAG_PANORAMA,
   },
 ];

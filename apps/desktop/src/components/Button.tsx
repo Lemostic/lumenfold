@@ -45,7 +45,7 @@ export function Button({
     <button
       type={type}
       className={[
-        "inline-flex shrink-0 items-center justify-center rounded-md font-medium",
+        "inline-flex shrink-0 items-center justify-center rounded-md font-medium tracking-[0.015em]",
         // lf-press 而不是 transition-colors:active 位移需要 transform 参与过渡。
         "lf-press",
         "disabled:cursor-not-allowed disabled:opacity-45 disabled:active:translate-y-0",

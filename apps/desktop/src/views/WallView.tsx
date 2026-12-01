@@ -26,8 +26,10 @@ const PRELOAD_RADIUS = 10;
 const STREAM_GAP = 8;
 /** 流条上下各留一格，缩略图不会贴着流条的边。 */
 const STREAM_PADDING = 12;
+/** 流条左右为翻页箭头留出安全区，避免箭头盖住首个缩略图或月份分隔条。 */
+const STREAM_EDGE_INSET = 44;
 /** 月份分隔条的宽度。竖排的月份文字要放得下。 */
-const MONTH_LABEL_WIDTH = 36;
+const MONTH_LABEL_WIDTH = 34;
 const STREAM_THUMB_OVERSCAN = 4;
 
 /**
@@ -362,25 +364,26 @@ function MainStage({ asset, width, height, index, total, onActivate }: MainStage
       )}
 
       {zoom !== 1 ? (
-        <button type="button" onClick={() => setZoom(1)} aria-label="恢复适应窗口大小" className="absolute top-3 left-3 rounded-md bg-popover px-2 py-1 text-xs tabular-nums text-ink shadow-pop">
+        <button
+          type="button"
+          onClick={() => setZoom(1)}
+          aria-label="恢复适应窗口大小"
+          className="lf-press absolute top-3 left-3 rounded-md border border-line-strong bg-popover/92 px-2.5 py-1 text-xs tabular-nums text-ink shadow-pop backdrop-blur-sm hover:text-accent"
+        >
           {Math.round(zoom * 100)}% · 重置
         </button>
       ) : null}
       {asset ? (
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-3 bg-gradient-to-t from-black/40 to-transparent px-4 pt-8 pb-3 text-white">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-3 bg-gradient-to-t from-black/65 via-black/20 to-transparent px-4 pt-10 pb-3 text-white">
           <div className="min-w-0">
-            <p className="truncate text-sm font-medium" title={asset.fileName}>
+            <p className="truncate text-sm font-medium drop-shadow-xs" title={asset.fileName}>
               {asset.fileName}
             </p>
-            <p className="tabular mt-0.5 text-2xs opacity-80">
+            <p className="tabular mt-0.5 text-2xs text-white/80">
               {asset.width} × {asset.height}
             </p>
           </div>
-          {/*
-            第几张 / 共几张。在视图里直接说出来，用户随时知道下一张要去哪，
-            也知道这一批还剩多少——不然就只能一直按方向键试。
-          */}
-          <p className="tabular shrink-0 text-2xs opacity-80">
+          <p className="tabular shrink-0 rounded-full bg-black/45 px-2.5 py-0.5 text-2xs text-white/90 backdrop-blur-xs">
             {index + 1} / {total}
           </p>
         </div>
@@ -444,6 +447,8 @@ function Stream({
     estimateSize,
     getItemKey,
     horizontal: true,
+    paddingStart: STREAM_EDGE_INSET,
+    paddingEnd: STREAM_EDGE_INSET,
     overscan: STREAM_THUMB_OVERSCAN,
   });
 
@@ -451,24 +456,26 @@ function Stream({
 
   return (
     <div
-      className="relative shrink-0 border-t border-line bg-surface"
+      className="lf-panel-top relative shrink-0 border-t border-line bg-surface"
       style={{ height: thumbHeight + STREAM_PADDING * 2 }}
     >
       <button
         type="button"
         aria-label="上一张"
-        title="上一张(←)"
+        title="上一张 (←)"
+        disabled={centerIndex <= 0}
         onClick={() => onJump(Math.max(0, centerIndex - 1))}
-        className="absolute top-1/2 left-2 z-10 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full bg-popover text-ink shadow-pop transition-colors hover:text-accent"
+        className="lf-press absolute top-1/2 left-2 z-10 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full border border-line-strong bg-popover/92 text-ink shadow-pop backdrop-blur-sm hover:border-accent-line hover:text-accent disabled:cursor-not-allowed disabled:opacity-35"
       >
         <ArrowLeft size={14} />
       </button>
       <button
         type="button"
         aria-label="下一张"
-        title="下一张(→)"
+        title="下一张 (→)"
+        disabled={centerIndex >= total - 1}
         onClick={() => onJump(Math.min(total - 1, centerIndex + 1))}
-        className="absolute top-1/2 right-2 z-10 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full bg-popover text-ink shadow-pop transition-colors hover:text-accent"
+        className="lf-press absolute top-1/2 right-2 z-10 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full border border-line-strong bg-popover/92 text-ink shadow-pop backdrop-blur-sm hover:border-accent-line hover:text-accent disabled:cursor-not-allowed disabled:opacity-35"
       >
         <ArrowRight size={14} />
       </button>

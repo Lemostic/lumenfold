@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowsClockwise } from "@phosphor-icons/react";
+import { ArrowsClockwise, CheckCircle, WarningCircle, X } from "@phosphor-icons/react";
 import { TitleBar } from "./TitleBar";
 import { Sidebar } from "./Sidebar";
 import { Toolbar } from "./Toolbar";
@@ -51,7 +51,7 @@ export function AppShell() {
   // 用户正在跟着一个批次走，这时候先看自己刚勾了哪些，不是先去查一张的参数。
   const showSelectionPanel = markMode && selectionOrder.length > 0;
 
-  const enhanceNotice = useEnhancementNotifications();
+  const { notice: enhanceNotice, dismiss: dismissEnhanceNotice } = useEnhancementNotifications();
 
   useGlobalShortcuts();
   useScanPolling(ready !== null && ready.scanning, refreshStats);
@@ -117,7 +117,31 @@ export function AppShell() {
         ) : null}
       </div>
 
-      {enhanceNotice ? <div role="status" aria-live="polite" className="fixed right-4 bottom-12 z-[var(--lf-z-toast)] rounded-md border border-line bg-popover px-3 py-2 text-sm text-ink shadow-pop">{enhanceNotice}</div> : null}
+      {enhanceNotice ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className={[
+            "fixed right-4 bottom-10 z-[var(--lf-z-toast)] flex items-center gap-2.5 rounded-md border bg-popover px-3 py-2 text-xs text-ink shadow-pop",
+            enhanceNotice.ok ? "border-success-line" : "border-danger-line",
+          ].join(" ")}
+        >
+          {enhanceNotice.ok ? (
+            <CheckCircle size={15} weight="fill" className="shrink-0 text-success" />
+          ) : (
+            <WarningCircle size={15} weight="fill" className="shrink-0 text-danger" />
+          )}
+          <span className="max-w-72 truncate">{enhanceNotice.text}</span>
+          <button
+            type="button"
+            onClick={dismissEnhanceNotice}
+            aria-label="关闭通知"
+            className="lf-press inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-sm text-ink-3 hover:bg-surface-2 hover:text-ink"
+          >
+            <X size={12} />
+          </button>
+        </div>
+      ) : null}
       <StatusBar
         stats={ready}
         demoMode={dataSource.kind === "demo"}
@@ -128,26 +152,35 @@ export function AppShell() {
   );
 }
 
-function useEnhancementNotifications(): string | null {
-  const [notice, setNotice] = useState<string | null>(null);
+function useEnhancementNotifications(): { notice: { text: string; ok: boolean } | null; dismiss(): void } {
+  const [notice, setNotice] = useState<{ text: string; ok: boolean } | null>(null);
   const seen = useRef<Set<string> | null>(null);
   useEffect(() => {
     if (!hostAvailable) return;
+    let clearTimer: number | undefined;
     const tick = () => void bridge.enhancementTasks().then((rows) => {
       const terminal = rows.filter((row) => row.status === "succeeded" || row.status === "failed");
       if (seen.current === null) { seen.current = new Set(terminal.map((row) => row.id)); return; }
       const fresh = terminal.find((row) => !seen.current?.has(row.id));
       terminal.forEach((row) => seen.current?.add(row.id));
       if (fresh) {
-        setNotice(fresh.status === "succeeded" ? `${fresh.fileName} 的照片增强已完成` : `${fresh.fileName} 的照片增强失败`);
-        window.setTimeout(() => setNotice(null), 5000);
+        const ok = fresh.status === "succeeded";
+        setNotice({
+          ok,
+          text: ok ? `${fresh.fileName} 的照片增强已完成` : `${fresh.fileName} 的照片增强失败`,
+        });
+        window.clearTimeout(clearTimer);
+        clearTimer = window.setTimeout(() => setNotice(null), 5000);
       }
     }).catch(() => undefined);
     tick();
     const timer = window.setInterval(tick, 1000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      window.clearTimeout(clearTimer);
+    };
   }, []);
-  return notice;
+  return { notice, dismiss: () => setNotice(null) };
 }
 
 

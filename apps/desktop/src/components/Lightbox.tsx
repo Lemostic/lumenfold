@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  CaretLeft,
+  CaretRight,
   CornersOut,
   CornersIn,
   Sparkle,
@@ -13,7 +15,7 @@ import {
 import { IconButton } from "./Button";
 import { EnhanceProgressRing } from "./EnhanceProgress";
 import { motionUrlFor, originalUrlFor, useAssetMetadata, useModels } from "../state/library";
-import { formatDateTime, formatMegapixels } from "../lib/format";
+import { formatAperture, formatDateTime, formatFocalLength, formatMegapixels } from "../lib/format";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { bridge, describeError, hostAvailable } from "../lib/ipc";
 import { enhancePercent } from "../lib/enhancementTasks";
@@ -559,27 +561,40 @@ export function Lightbox({ asset, prev, next, onClose, onPrev, onNext }: Lightbo
             label="向左旋转 90°"
             onClick={() => setTransform((t) => ({ ...t, rotate: ((t.rotate - 90) % 360 + 360) % 360 }))}
           >
-            <ArrowCounterClockwise size={16} />
+            <ArrowCounterClockwise size={15} />
           </IconButton>
           <IconButton
             label="水平镜像"
             aria-pressed={transform.flipH}
+            active={transform.flipH}
             onClick={() => setTransform((t) => ({ ...t, flipH: !t.flipH }))}
           >
-            <ArrowsHorizontal size={16} />
+            <ArrowsHorizontal size={15} />
           </IconButton>
           <IconButton
             label="垂直镜像"
             aria-pressed={transform.flipV}
+            active={transform.flipV}
             onClick={() => setTransform((t) => ({ ...t, flipV: !t.flipV }))}
           >
-            <ArrowsVertical size={16} />
+            <ArrowsVertical size={15} />
           </IconButton>
+          {hasTransform(transform) ? (
+            <IconButton
+              label="重置变换"
+              onClick={() => setTransform({ rotate: 0, flipH: false, flipV: false })}
+            >
+              <CornersIn size={15} />
+            </IconButton>
+          ) : null}
+
+          <div aria-hidden="true" className="chrome-divider-v mx-1" />
+
           {/* 运行中的增强把百分比摆在按钮旁边：进度环只有个位数的像素宽度，
               精确数字读不出来，胶囊文字才是「现在到哪了」的直接回答。 */}
           {runningTask ? (
             <span
-              className="tabular inline-flex h-6 shrink-0 select-none items-center rounded-md bg-accent-soft px-2 text-2xs font-medium text-accent"
+              className="tabular inline-flex h-6 shrink-0 select-none items-center rounded-md border border-accent-line bg-accent-soft px-2 text-2xs font-medium text-accent"
               title={
                 runningPercent === null
                   ? "照片增强处理中（正在加载模型）"
@@ -604,6 +619,7 @@ export function Lightbox({ asset, prev, next, onClose, onPrev, onNext }: Lightbo
                       : "需先在设置里下载增强模型"
             }
             aria-pressed={runningTask !== null}
+            active={runningTask !== null}
             disabled={runningTask !== null || !hostAvailable || (enhanceModelBlocking && !enhanceModelDownloading)}
             onClick={() => {
               if (!hostAvailable) return;
@@ -622,46 +638,35 @@ export function Lightbox({ asset, prev, next, onClose, onPrev, onNext }: Lightbo
                 .catch((error: unknown) => setEnhanceError(describeError(error)));
             }}
           >
-            {/* 运行中把 Sparkle 换成进度环：环是这台按钮自己的状态（跑到百分之几），
-                而转圈图标只说「在忙」。模型还在建（total 为 0）时环整圈慢转，
-                和「加载中」的手势一致。 */}
             {runningTask ? (
               <EnhanceProgressRing
                 progress={{ done: runningTask.doneTiles, total: runningTask.totalTiles }}
               />
             ) : (
-              <Sparkle size={16} />
+              <Sparkle size={15} />
             )}
           </IconButton>
-          {hasTransform(transform) ? (
-            <IconButton
-              label="重置变换"
-              onClick={() => setTransform({ rotate: 0, flipH: false, flipV: false })}
-            >
-              <CornersIn size={16} />
-            </IconButton>
-          ) : null}
+
+          <div aria-hidden="true" className="chrome-divider-v mx-1" />
+
           <IconButton label="关闭" onClick={onClose}>
-            <X size={16} />
+            <X size={15} />
           </IconButton>
         </div>
       </header>
 
       {enhanceError ? (
-        <div className="flex shrink-0 items-center gap-2 border-b border-line bg-danger-soft px-3 py-1.5 text-xs text-danger">
+        <div className="flex shrink-0 items-center gap-2 border-b border-danger-line bg-danger-soft px-3 py-1.5 text-xs text-danger">
           <span className="flex-1 truncate" title={enhanceError}>{enhanceError}</span>
           {enhanceModelBlocking ? (
             <button
               type="button"
               onClick={async () => {
-                // 动态 import：ui.ts 在初始化时会读 `document.documentElement`,
-                // 单元测试的 SSR 阶段没有 document；放到点击处理器里就只在
-                // 真实浏览器里执行，测试环境的 Lightbox 渲染不会再把它拽进来。
                 onClose();
                 const { ui } = await import("../state/ui");
                 ui.setView("settings");
               }}
-              className="inline-flex h-6 shrink-0 items-center rounded-md border border-danger-line bg-surface-2 px-2 text-2xs font-medium text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink"
+              className="lf-press inline-flex h-6 shrink-0 items-center rounded-md border border-danger-line bg-surface-2 px-2 text-2xs font-medium text-ink-2 hover:bg-surface-3 hover:text-ink"
             >
               打开设置
             </button>
@@ -670,7 +675,7 @@ export function Lightbox({ asset, prev, next, onClose, onPrev, onNext }: Lightbo
             type="button"
             onClick={() => setEnhanceError(null)}
             aria-label="关闭提示"
-            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-danger-ink/80 transition-colors hover:bg-danger-line/40 hover:text-danger-ink"
+            className="lf-press inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-danger/80 hover:bg-danger-line/30 hover:text-danger"
           >
             <X size={12} />
           </button>
@@ -842,8 +847,7 @@ export function Lightbox({ asset, prev, next, onClose, onPrev, onNext }: Lightbo
           /* 缩放控件：滚轮是主路径，但滚轮没有可发现性，键盘也不是人人知道，
              所以给一组常驻按钮。百分比以「适应窗口」为 100%。 */
           <div
-            className="absolute right-4 bottom-4 flex items-center gap-0.5 rounded-md bg-popover p-0.5 shadow-pop"
-            // 落在 stage 上但不是图，别让拖动平移把它当成抓手。
+            className="absolute right-4 bottom-4 flex items-center gap-0.5 rounded-md border border-line-strong bg-popover/92 p-0.5 shadow-pop backdrop-blur-sm"
             onPointerDown={(event) => event.stopPropagation()}
           >
             <IconButton
@@ -859,7 +863,7 @@ export function Lightbox({ asset, prev, next, onClose, onPrev, onNext }: Lightbo
               onClick={() => setView(IDLE_VIEW)}
               disabled={view.zoom === MIN_ZOOM}
               aria-label="恢复适应窗口大小"
-              className="min-w-11 rounded px-1 text-2xs tabular-nums text-ink transition-colors hover:text-accent disabled:cursor-not-allowed disabled:text-ink-3"
+              className="lf-press min-w-11 rounded px-1 text-2xs tabular-nums text-ink hover:text-accent disabled:cursor-not-allowed disabled:text-ink-3"
             >
               {Math.round(view.zoom * 100)}%
             </button>
@@ -877,42 +881,51 @@ export function Lightbox({ asset, prev, next, onClose, onPrev, onNext }: Lightbo
           <button
             type="button"
             aria-label="上一张"
+            title="上一张 (←)"
             onClick={onPrev}
-            className="absolute top-1/2 left-3 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full bg-popover text-ink shadow-pop transition-opacity hover:text-accent"
+            className="lf-press absolute top-1/2 left-3 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full border border-line-strong bg-popover/90 text-ink shadow-pop backdrop-blur-sm hover:border-accent-line hover:text-accent"
           >
-            ‹
+            <CaretLeft size={16} weight="bold" />
           </button>
         ) : null}
         {next ? (
           <button
             type="button"
             aria-label="下一张"
+            title="下一张 (→)"
             onClick={onNext}
-            className="absolute top-1/2 right-3 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full bg-popover text-ink shadow-pop transition-opacity hover:text-accent"
+            className="lf-press absolute top-1/2 right-3 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full border border-line-strong bg-popover/90 text-ink shadow-pop backdrop-blur-sm hover:border-accent-line hover:text-accent"
           >
-            ›
+            <CaretRight size={16} weight="bold" />
           </button>
         ) : null}
       </div>
 
-      <footer className="flex h-11 shrink-0 items-center justify-between gap-3 border-t border-line bg-surface/85 px-3 backdrop-blur-md">
-        <div className="flex items-center gap-3 text-2xs text-ink-3">
+      <footer className="lf-panel-top flex h-(--lf-chrome-toolbar) shrink-0 items-center justify-between gap-3 border-t border-line bg-surface/90 px-3 backdrop-blur-md">
+        <div className="min-w-0 flex-1 truncate text-2xs text-ink-3">
           {metadata.status === "ready" && metadata.value ? (
-            <span className="tabular">
-              {[metadata.value.cameraMake, metadata.value.cameraModel].filter(Boolean).join(" ") || "未知机身"}
-              {metadata.value.lens ? ` · ${metadata.value.lens}` : ""}
-              {metadata.value.aperture ? ` · f/${metadata.value.aperture}` : ""}
+            <span className="tabular text-ink-2">
+              {[
+                [metadata.value.cameraMake, metadata.value.cameraModel].filter(Boolean).join(" ") || "未知机身",
+                metadata.value.lens,
+                metadata.value.focalLengthMm !== null ? formatFocalLength(metadata.value.focalLengthMm) : null,
+                metadata.value.aperture !== null ? formatAperture(metadata.value.aperture) : null,
+                metadata.value.shutter,
+                metadata.value.iso !== null ? `ISO ${metadata.value.iso}` : null,
+              ]
+                .filter(Boolean)
+                .join("  ·  ")}
             </span>
           ) : (
             <span>拍摄参数载入中…</span>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
             disabled={!hasTransform(transform) && !enhance}
             onClick={() => setConfirming("copy")}
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2.5 text-xs text-ink-2 transition-colors hover:bg-surface-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+            className="lf-press inline-flex h-7 items-center gap-1.5 rounded-md border border-line bg-surface-2 px-2.5 text-xs font-medium text-ink-2 hover:border-line-strong hover:bg-surface-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
           >
             保存副本
           </button>
@@ -920,7 +933,7 @@ export function Lightbox({ asset, prev, next, onClose, onPrev, onNext }: Lightbo
             type="button"
             disabled={!hasTransform(transform) && !enhance}
             onClick={() => setConfirming("overwrite")}
-            className="inline-flex h-7 items-center gap-1.5 rounded-md bg-accent px-2.5 text-xs font-medium text-accent-ink transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
+            className="lf-press inline-flex h-7 items-center gap-1.5 rounded-md bg-accent px-2.5 text-xs font-medium text-accent-ink hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
           >
             <CornersOut size={13} />
             保存覆盖

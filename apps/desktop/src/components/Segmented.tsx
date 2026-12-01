@@ -65,9 +65,9 @@ export function Segmented<T extends string>({
             className={[
               // shrink-0 + whitespace-nowrap：工具栏挤窄时，被压缩的应该是右边的弹性留白，
               // 不是控件里的文字。文字一旦换行，「网格」会竖着排成两行。
-              "inline-flex h-6 shrink-0 items-center gap-1.5 px-2.5 text-xs font-medium whitespace-nowrap lf-press",
-              chip ? "rounded-full" : "rounded-xs",
-              active ? "bg-surface-3 text-ink" : "text-ink-3 hover:text-ink-2",
+              "inline-flex h-6 shrink-0 items-center gap-1.5 px-2.5 text-xs font-medium tracking-[0.015em] whitespace-nowrap lf-press",
+              chip ? "rounded-full" : "rounded-sm",
+              active ? "lf-segment-active" : "text-ink-3 hover:text-ink-2",
               disabled ? "cursor-not-allowed opacity-50 hover:text-ink-3" : "",
             ].join(" ")}
           >

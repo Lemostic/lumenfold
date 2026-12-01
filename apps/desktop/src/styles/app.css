@@ -105,27 +105,34 @@
 }
 
 @layer components {
-  /* 滑块拇指 */
+  /* 滑块拇指:精确的光学仪器调节旋钮手感 */
   .lf-range::-webkit-slider-thumb {
     appearance: none;
-    width: 12px;
-    height: 12px;
+    width: 13px;
+    height: 13px;
     border-radius: 999px;
-    background: var(--lf-surface);
+    background: var(--lf-surface-2);
     border: 2px solid var(--lf-accent);
-    transition: transform var(--lf-duration-fast) var(--lf-ease);
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.28);
+    transition:
+      transform var(--lf-duration-fast) var(--lf-ease),
+      box-shadow var(--lf-duration-fast) var(--lf-ease);
   }
 
   .lf-range::-webkit-slider-thumb:hover {
-    transform: scale(1.15);
+    transform: scale(1.14);
+    box-shadow:
+      0 0 0 3px var(--lf-focus-halo),
+      0 1px 3px rgb(0 0 0 / 0.28);
   }
 
   .lf-range::-moz-range-thumb {
-    width: 12px;
-    height: 12px;
+    width: 13px;
+    height: 13px;
     border-radius: 999px;
-    background: var(--lf-surface);
+    background: var(--lf-surface-2);
     border: 2px solid var(--lf-accent);
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.28);
   }
 
   /* 缩略图进入视口时的淡入。唯一一处入场动效,110ms,不阻塞滚动 */
@@ -278,17 +285,37 @@
   .lf-tile:hover {
     box-shadow:
       0 0 0 1px var(--lf-border-strong),
-      inset 0 0 0 1px rgb(255 255 255 / 0.12);
+      inset 0 0 0 1px rgb(255 255 255 / 0.14);
+  }
+
+  /*
+    键盘光标改用内描边双环:网格行间距只有 3px 且外层容器有裁切,
+    外扩 outline-offset 在首行/首列会被容器与邻格切掉三边,只留一条歪斜的残边。
+    内描边永远完整四边闭合,且在亮暗照片上都有高对比度。
+  */
+  .lf-tile[data-cursor="true"] {
+    box-shadow:
+      inset 0 0 0 2px var(--lf-accent),
+      inset 0 0 0 3px var(--lf-bg);
   }
 
   .lf-tile[data-selected="true"] {
-    box-shadow: 0 0 0 2px var(--lf-accent);
+    box-shadow:
+      0 0 0 2px var(--lf-accent),
+      inset 0 0 0 1px rgb(255 255 255 / 0.18);
   }
 
   .lf-tile[data-selected="true"]:hover {
     box-shadow:
       0 0 0 2px var(--lf-accent),
-      inset 0 0 0 1px rgb(255 255 255 / 0.12);
+      inset 0 0 0 1px rgb(255 255 255 / 0.24);
+  }
+
+  .lf-tile[data-selected="true"][data-cursor="true"] {
+    box-shadow:
+      0 0 0 2px var(--lf-accent),
+      inset 0 0 0 2px var(--lf-bg),
+      inset 0 0 0 3px var(--lf-accent);
   }
 
   /*
@@ -300,14 +327,58 @@
   .lf-tile[data-center="true"] {
     box-shadow:
       0 0 0 2px var(--lf-accent),
-      0 0 10px var(--lf-accent-glow);
+      0 0 12px var(--lf-accent-glow);
   }
 
   .lf-tile[data-center="true"]:hover {
     box-shadow:
       0 0 0 2px var(--lf-accent),
-      0 0 10px var(--lf-accent-glow),
-      inset 0 0 0 1px rgb(255 255 255 / 0.12);
+      0 0 12px var(--lf-accent-glow),
+      inset 0 0 0 1px rgb(255 255 255 / 0.14);
+  }
+
+  /* 分段控件激活项:暗色靠提亮与顶沿高光,亮色靠纯白卡片与极轻投影,双主题一眼可辨 */
+  .lf-segment-active {
+    background: var(--lf-surface-3);
+    color: var(--lf-text);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.08),
+      0 1px 2px rgb(0 0 0 / 0.24);
+  }
+
+  [data-theme="light"] .lf-segment-active {
+    background: var(--lf-surface-2);
+    color: var(--lf-text);
+    box-shadow:
+      0 1px 2px rgb(20 26 38 / 0.1),
+      0 0 0 1px rgb(20 26 38 / 0.05);
+  }
+
+  /* 键帽徽标:用于快捷键提示(/、Esc、Space 等),克制的仪器质感 */
+  .lf-kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: var(--lf-radius-sm);
+    border: 1px solid var(--lf-border-strong);
+    background: var(--lf-surface);
+    box-shadow: inset 0 -1px 0 var(--lf-border);
+    font-family: var(--lf-font-mono);
+    font-size: var(--lf-text-2xs);
+    line-height: 1;
+    color: var(--lf-text-3);
+  }
+
+  /* 英文大写技术徽标(JPG / RAW / HEIC / EXIF):按排版规范补足字距 */
+  .lf-tech-badge {
+    font-family: var(--lf-font-mono);
+    font-size: var(--lf-text-2xs);
+    font-weight: var(--lf-weight-medium);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
   }
 
   /* -----------------------------------------------------------------

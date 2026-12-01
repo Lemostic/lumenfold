@@ -57,7 +57,16 @@ export function Switch({
         <span className="lf-switch__thumb" aria-hidden="true" />
       </button>
       {/* 没有文案时不留空 span：gap-2 会凭空多出 8px，看不出是什么。 */}
-      {caption ? <span className="text-xs text-ink-2 select-none">{caption}</span> : null}
+      {caption ? (
+        <span
+          className={[
+            "text-xs tracking-[0.015em] select-none transition-colors duration-(--lf-duration-fast)",
+            on ? "font-medium text-accent" : "text-ink-2",
+          ].join(" ")}
+        >
+          {caption}
+        </span>
+      ) : null}
     </span>
   );
 }

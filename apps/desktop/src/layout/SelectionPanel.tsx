@@ -26,17 +26,17 @@ export function SelectionPanel({ order }: { order: readonly string[] }) {
     <aside
       aria-label="已选栏"
       className={[
-        "flex w-70 shrink-0 flex-col border-l border-line bg-surface",
+        "lf-panel-top flex w-(--lf-chrome-inspector) shrink-0 flex-col border-l border-line bg-surface",
         "max-[1179px]:absolute max-[1179px]:inset-y-0 max-[1179px]:right-0",
         "max-[1179px]:z-[var(--lf-z-overlay)] max-[1179px]:shadow-pop",
       ].join(" ")}
     >
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-line px-3">
-        <h2 className="tabular text-sm font-medium text-ink">已选 {formatCount(items.length)} 项</h2>
+      <div className="flex h-(--lf-chrome-toolbar) shrink-0 items-center justify-between border-b border-line px-3">
+        <h2 className="tabular text-sm font-medium text-ink">已标记 {formatCount(items.length)} 项</h2>
         <button
           type="button"
           onClick={() => ui.clearSelection()}
-          className="rounded-sm px-1.5 py-1 text-2xs text-ink-3 transition-colors hover:bg-surface-2 hover:text-ink"
+          className="lf-press rounded-md px-2 py-1 text-2xs text-ink-3 hover:bg-surface-2 hover:text-ink"
         >
           全部取消
         </button>
@@ -62,8 +62,14 @@ export function SelectionPanel({ order }: { order: readonly string[] }) {
 
       {/* 列表自己滚动：预览固定在上面，下面的长尾可以尽量多几行。 */}
       <ul className="min-h-0 flex-1 overflow-y-auto scroll-area">
-        {items.map((asset) => (
-          <li key={asset.id} className="group flex items-center gap-2 border-b border-line px-2 py-1.5">
+        {items.map((asset, index) => (
+          <li
+            key={asset.id}
+            className="group flex items-center gap-2 border-b border-line-subtle px-2.5 py-1.5 transition-colors hover:bg-surface-2/70"
+          >
+            <span className="tabular w-4 shrink-0 text-right text-2xs text-ink-3">
+              {index + 1}
+            </span>
             <img
               src={asset.thumbUrl}
               alt=""
@@ -78,7 +84,7 @@ export function SelectionPanel({ order }: { order: readonly string[] }) {
               type="button"
               onClick={() => ui.deselect(asset.id)}
               aria-label={`取消标记 ${asset.fileName}`}
-              className="shrink-0 rounded-sm p-1 text-ink-3 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-surface-2 hover:text-danger focus-visible:opacity-100"
+              className="lf-press shrink-0 rounded-sm p-1 text-ink-3 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-surface-3 hover:text-danger focus-visible:opacity-100"
             >
               <X size={12} />
             </button>

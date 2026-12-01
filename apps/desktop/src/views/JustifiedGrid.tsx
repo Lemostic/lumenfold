@@ -331,13 +331,8 @@ const Tile = memo(function Tile({
       onClick={onActivate}
       onDoubleClick={onDoubleClick}
       data-selected={isSelected ? "true" : "false"}
-      className={[
-        "lf-tile group relative block shrink-0 overflow-hidden rounded-xs bg-sunken",
-        // 键盘光标用 outline，和选中用的 box-shadow 是两套，
-        // 所以两者同框时不会互相盖掉——之前 outline-offset 只有 1px，
-        // 压在那道 2px 琥珀环上几乎看不见。
-        isCursor ? "outline-2 outline-offset-1 outline-(--lf-focus)" : "outline-none",
-      ].join(" ")}
+      data-cursor={isCursor ? "true" : undefined}
+      className="lf-tile group relative block shrink-0 overflow-hidden rounded-xs bg-sunken outline-none"
       // 同理：格子的宽高是传进来的数字，不需要重新测量。
       style={{ width: cellWidth, height: cellHeight, contain: "layout paint style" }}
     >

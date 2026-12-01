@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { ArrowsDownUp, GridFour, MagnifyingGlass, SidebarSimple, SquaresFour } from "@phosphor-icons/react";
+import { ArrowsDownUp, CalendarBlank, GridFour, SidebarSimple, SquaresFour } from "@phosphor-icons/react";
 import { Slider } from "../components/Slider";
 import { Button, IconButton } from "../components/Button";
 import { Switch } from "../components/Switch";
@@ -47,6 +47,7 @@ const LAYOUT_OPTIONS = [
  * 资产 id 是路径的哈希,移动和删除都会让旧 id 失效。
  */
 export function Toolbar({ onLibraryChanged }: { onLibraryChanged(): void }) {
+  const view = useUi((s) => s.view);
   const sort = useUi((s) => s.sort);
   const rowHeight = useUi((s) => s.rowHeight);
   const wallCell = useUi((s) => s.wallCell);
@@ -55,6 +56,7 @@ export function Toolbar({ onLibraryChanged }: { onLibraryChanged(): void }) {
   const markMode = useUi((s) => s.markMode);
   const selected = useUi((s) => s.selected);
   const inspectorOpen = useUi((s) => s.inspectorOpen);
+  const isLibrary = view === "library";
 
   // 全选/反选都基于「已经加载出来的这一批」,而不是整个图库。
   const visibleIds = useUi((s) => s.visibleIds);
@@ -94,40 +96,35 @@ export function Toolbar({ onLibraryChanged }: { onLibraryChanged(): void }) {
   }
 
   return (
-    <div className="lf-panel-top flex h-11 shrink-0 items-center gap-2.5 border-b border-line bg-surface px-3">
-      {/*
-        排序原来是原生 <select>。原生控件的下拉箭头、点击热区和行高都由 WebView2 决定，
-        和两侧自绘的 6px 控件并排放着时明显不属于同一个界面，而且弹出来的是系统菜单
-        而不是本应用的颜色体系。换成自绘下拉，键盘语义在组件里补齐。
-      */}
+    <div className="lf-panel-top flex h-(--lf-chrome-toolbar) shrink-0 items-center gap-2.5 border-b border-line bg-surface px-3">
       <Select
         label="排序方式"
-        icon={<ArrowsDownUp size={14} />}
+        icon={<ArrowsDownUp size={13} />}
         value={sort}
         options={SORT_OPTIONS}
         onChange={(next) => ui.setSort(next)}
         width="10.5rem"
       />
 
-      <div aria-hidden="true" className="h-4 w-px bg-line" />
-
-      <Segmented
-        label="浏览方式"
-        value={layout}
-        options={LAYOUT_OPTIONS}
-        onChange={(next) => ui.setLayout(next)}
-        shape="panel"
-      />
-
-      {layout === "wall" ? (
+      {isLibrary ? (
         <>
-          {/*
-            格子滑块调的是流条里缩略图的高度。
-            它以前写着「格子」却没有任何一处读这个值——拖动它，界面不会有
-            任何反应。一个不接线的控件比没有控件更糟：用户会以为软件卡住了。
-          */}
+          <div aria-hidden="true" className="chrome-divider-v" />
+          <Segmented
+            label="浏览方式"
+            value={layout}
+            options={LAYOUT_OPTIONS}
+            onChange={(next) => ui.setLayout(next)}
+            shape="panel"
+          />
+        </>
+      ) : null}
+
+      <div aria-hidden="true" className="chrome-divider-v" />
+
+      {isLibrary && layout === "wall" ? (
+        <>
           <Slider
-            label="格子"
+            label="胶片高度"
             value={wallCell}
             min={WALL_CELL_RANGE.min}
             max={WALL_CELL_RANGE.max}
@@ -135,19 +132,15 @@ export function Toolbar({ onLibraryChanged }: { onLibraryChanged(): void }) {
             valueText={`${wallCell} px`}
             onChange={ui.setWallCell}
           />
-          {/*
-            这个按钮以前也只是一个状态位，没有任何视图读它。
-            现在它真的把流条按拍摄月份断开——「这一批是什么时候拍的」
-            在一条几百张的长流里是看不出来的。
-            文案写成动作，与界面里其它按钮一致。
-          */}
           <Button
             size="sm"
             variant="ghost"
+            icon={<CalendarBlank size={13} />}
             aria-pressed={wallGroups}
             onClick={() => ui.setWallGroups(!wallGroups)}
+            className={wallGroups ? "bg-surface-2 text-ink" : ""}
           >
-            {wallGroups ? "不按月份分组" : "按月份分组"}
+            {wallGroups ? "取消按月分组" : "按月分组"}
           </Button>
         </>
       ) : (
@@ -162,36 +155,27 @@ export function Toolbar({ onLibraryChanged }: { onLibraryChanged(): void }) {
         />
       )}
 
-      {/*
-        问题 4:标记模式改成 Switch 开关样式。开关的视觉特征明确表达「两种互斥模式」,
-        比起之前可点可按的「标记模式」按钮,一眼就能看出当前在哪个模式。
-        onLabel/offLabel 让用户即便不读 tooltip 也能从文字描述里看出来。
-      */}
+      <div className="flex-1" />
+
+      {/* 固定显示被开关控制的功能名「标记模式」，避免关闭态出现「关闭·浏览模式」的语义歧义 */}
       <Switch
         label="切换标记模式"
         on={markMode}
         onChange={ui.setMarkMode}
         onLabel="标记模式"
-        offLabel="浏览模式"
+        offLabel="标记模式"
       />
 
-      <div className="flex-1" />
-
-      <IconButton label="搜索(/)" onClick={() => ui.setView("search")}>
-        <MagnifyingGlass size={16} />
-      </IconButton>
-
-      {/*
-        问题 7:检查器打开时,工具栏里这一处折叠按钮让位给检查器标题栏里的。
-        之前两者同框,「2 个折叠按钮图标」就是这么来的——它们其实是同一动作。
-      */}
       {!inspectorOpen ? (
-        <IconButton
-          label="展开检查器"
-          onClick={() => ui.toggleInspector()}
-        >
-          <SidebarSimple size={16} />
-        </IconButton>
+        <>
+          <div aria-hidden="true" className="chrome-divider-v" />
+          <IconButton
+            label="展开检查器"
+            onClick={() => ui.toggleInspector()}
+          >
+            <SidebarSimple size={15} />
+          </IconButton>
+        </>
       ) : null}
     </div>
   );

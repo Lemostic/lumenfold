@@ -1,9 +1,14 @@
 import {
+  Aperture,
+  Camera,
   ClockCounterClockwise,
-  Images,
+  FilmStrip,
   GearSix,
-  Sparkle,
+  Images,
+  Monitor,
+  Panorama,
   SidebarSimple,
+  Sparkle,
   SquaresFour,
   UsersThree,
 } from "@phosphor-icons/react";
@@ -16,10 +21,10 @@ import { TAG_META, libraryLabel, type LibraryStats } from "../lib/types";
 /**
  * 侧栏。
  *
- * 每一行都是同一个 `NavRow`：同样的高度、圆角、图标尺寸、同样的激活态。
- * 之前这里有四种写法——导航用灰底、分类用琥珀底、图库目录和设置又各写一遍——
- * 于是同一个「当前选中」在屏幕上长得不一样，用户得分别学。现在只有一种说法：
- * 琥珀 2px 竖条 + 琥珀底 + 琥珀文字。
+ * 整列任何时刻只亮一处琥珀主激活态：
+ * - 在图库且未按类别筛时，亮「图库」，「全部」以静默中性态提示无筛选；
+ * - 在图库且选中具体类别时，亮该类别，「图库」以静默中性态提示所属视图；
+ * - 在时间线、人物、增强任务或设置时，只亮对应主导航，分类区不抢戏。
  */
 
 interface NavItem {
@@ -28,15 +33,6 @@ interface NavItem {
   icon: typeof Images;
 }
 
-/**
- * 有真实视图支撑的导航项。
- *
- * 只放有真实视图或可操作设置支撑的入口：图库、时间线、人物、工具。
- * 参考界面中的地图、相册、共享、回收站等尚无数据模型，不能画空入口。
- *
- * 三项合在「浏览」一组：它们是同一个问题的三种答案——「看哪一部分照片」。
- * 人物不是另一种工具，它是按人切片的浏览维度。
- */
 const BROWSE: NavItem[] = [
   { id: "library", label: "图库", icon: Images },
   { id: "timeline", label: "时间线", icon: ClockCounterClockwise },
@@ -48,21 +44,23 @@ const TOOLS: NavItem[] = [
   { id: "settings", label: "设置", icon: GearSix },
 ];
 
+/** 类别图标映射：展开态与 56px 折叠态统一图标轴线，不再用单字截断兜底。 */
+const CATEGORY_ICON: Record<string, typeof SquaresFour> = {
+  "live-photo": Aperture,
+  animated: FilmStrip,
+  screenshot: Monitor,
+  raw: Camera,
+  panorama: Panorama,
+};
+
 interface SidebarProps {
-  /**
-   * 图库概况由 AppShell 传下来。
-   * 侧边栏自己再取一次 stats，就会在首屏多打一遍 library_stats：
-   * 同一份数据两个请求，代价落在冷启动预算上。
-   * null 表示宿主状态还在读。
-   */
   stats: LibraryStats | null;
 }
 
 export function Sidebar({ stats }: SidebarProps) {
   const userCollapsed = useUi((s) => s.sidebarCollapsed);
   const view = useUi((s) => s.view);
-  // 窄窗自动收成图标栏：内容区优先，导航保住图标与可访问名称。
-  // 钩子必须无条件调用，所以先把结果取出来再合并。
+  const tagFilter = useUi((s) => s.tagFilter);
   const narrow = useMediaQuery("(max-width: 1023px)");
   const collapsed = userCollapsed || narrow;
 
@@ -73,12 +71,18 @@ export function Sidebar({ stats }: SidebarProps) {
       className={[
         "lf-panel-top flex shrink-0 flex-col overflow-hidden border-r border-line bg-surface",
         "transition-[width] duration-(--lf-duration) ease-(--lf-ease)",
-        collapsed ? "w-14" : "w-56",
+        collapsed ? "w-(--lf-chrome-sidebar-collapsed)" : "w-(--lf-chrome-sidebar)",
       ].join(" ")}
     >
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-2 scroll-area">
-        <NavGroup label="浏览" items={BROWSE} collapsed={collapsed} active={view} />
-        <CategoryGroup collapsed={collapsed} />
+        <NavGroup
+          label="浏览"
+          items={BROWSE}
+          collapsed={collapsed}
+          active={view}
+          subtleId={view === "library" && tagFilter !== null ? "library" : null}
+        />
+        <CategoryGroup collapsed={collapsed} inLibrary={view === "library"} />
         <NavGroup label="工具" items={TOOLS} collapsed={collapsed} active={view} />
       </div>
 
@@ -86,13 +90,13 @@ export function Sidebar({ stats }: SidebarProps) {
 
       <div className="shrink-0 border-t border-line p-1.5">
         <NavRow
-          label={collapsed ? "展开侧边栏" : "收起"}
+          label={collapsed ? "展开侧边栏" : "收起侧边栏"}
           title={collapsed ? "展开侧边栏" : "收起侧边栏"}
           onClick={() => ui.toggleSidebar()}
           collapsed={collapsed}
           muted
         >
-          <SidebarSimple size={16} />
+          <SidebarSimple size={15} />
         </NavRow>
       </div>
     </nav>
@@ -109,18 +113,19 @@ function NavRow({
   onClick,
   collapsed,
   active = false,
+  subtle = false,
   muted = false,
   trailing,
   children,
 }: {
-  /** 无障碍名与收起态下的可见内容 */
   label: string;
-  /** 悬停提示。与 label 分开是因为折叠态两者的说法不同 */
   title: string;
   onClick(): void;
   collapsed: boolean;
+  /** 主激活态：琥珀 2px 竖条 + 琥珀底 + 琥珀文字 */
   active?: boolean;
-  /** 折叠按钮用三级文字：它是 chrome 操作，不是内容入口 */
+  /** 静默上下文态：当前视图的子筛选生效时，用于指示所属父项而不与主激活争抢 */
+  subtle?: boolean;
   muted?: boolean;
   trailing?: ReactNode;
   children: ReactNode;
@@ -133,16 +138,21 @@ function NavRow({
       aria-current={active ? "page" : undefined}
       title={title}
       className={[
-        "relative flex h-7 w-full items-center gap-2.5 rounded-md px-2 text-left lf-press",
+        "relative flex h-7 w-full items-center rounded-md text-left lf-press",
+        collapsed ? "justify-center px-0" : "gap-2.5 px-2",
         active
           ? "lf-nav-active bg-accent-soft font-medium text-accent"
-          : muted
-            ? "text-ink-3 hover:bg-surface-2 hover:text-ink"
-            : "text-ink-2 hover:bg-surface-2 hover:text-ink",
+          : subtle
+            ? "bg-surface-2/80 font-medium text-ink"
+            : muted
+              ? "text-ink-3 hover:bg-surface-2 hover:text-ink"
+              : "text-ink-2 hover:bg-surface-2 hover:text-ink",
       ].join(" ")}
     >
-      <span className="flex shrink-0 items-center justify-center">{children}</span>
-      {collapsed ? null : <span className="min-w-0 flex-1 truncate text-sm">{label}</span>}
+      <span className="flex h-4 w-4 shrink-0 items-center justify-center">{children}</span>
+      {collapsed ? null : (
+        <span className="min-w-0 flex-1 truncate text-sm tracking-[0.01em]">{label}</span>
+      )}
       {collapsed ? null : trailing}
     </button>
   );
@@ -153,12 +163,13 @@ function NavGroup({
   items,
   collapsed,
   active,
+  subtleId = null,
 }: {
-  /** 分组标题。收起态下没有横向空间，不渲染。 */
   label: string;
   items: NavItem[];
   collapsed: boolean;
   active: ViewId;
+  subtleId?: ViewId | null;
 }) {
   return (
     <div>
@@ -166,7 +177,8 @@ function NavGroup({
       <ul className="flex flex-col gap-0.5">
         {items.map((item) => {
           const Icon = item.icon;
-          const isActive = item.id === active;
+          const isSubtle = item.id === subtleId;
+          const isActive = item.id === active && !isSubtle;
           return (
             <li key={item.id}>
               <NavRow
@@ -174,9 +186,13 @@ function NavGroup({
                 title={item.label}
                 collapsed={collapsed}
                 active={isActive}
-                onClick={() => ui.setView(item.id)}
+                subtle={isSubtle}
+                onClick={() => {
+                  if (item.id === "library") ui.setTagFilter(null);
+                  ui.setView(item.id);
+                }}
               >
-                <Icon size={16} weight={isActive ? "fill" : "regular"} />
+                <Icon size={15} weight={isActive ? "fill" : "regular"} />
               </NavRow>
             </li>
           );
@@ -186,26 +202,13 @@ function NavGroup({
   );
 }
 
-/**
- * 分类。
- *
- * 之前它是图库视图顶上的一条横栏。搬进侧栏是因为它和「图库 / 时间线」是同一类
- * 东西——都是「看哪一部分照片」——而横栏占的那一行高度，在照片为主的界面里
- * 是最贵的一行。
- *
- * 计数直接来自宿主。加载中显示「—」而不是 0：0 是一个事实，「还没问到」不是。
- */
-function CategoryGroup({ collapsed }: { collapsed: boolean }) {
+function CategoryGroup({ collapsed, inLibrary }: { collapsed: boolean; inLibrary: boolean }) {
   const active = useUi((s) => s.tagFilter);
   const counts = useTagCounts();
 
   const rows = counts.status === "ready" ? counts.value : null;
   const total = rows?.[0]?.total ?? null;
   const classified = rows?.[0]?.classified ?? null;
-  /**
-   * 分类是扫描时逐条补上的：老索引里的记录没有 CLASSIFIED 位，要等增量扫描
-   * 把容器头重读一遍。不把这个差说出来，用户会以为自己图库里真的没有动图。
-   */
   const pending =
     total !== null && classified !== null && classified < total ? total - classified : 0;
 
@@ -221,26 +224,38 @@ function CategoryGroup({ collapsed }: { collapsed: boolean }) {
 
   if (collapsed) {
     return (
-      <ul className="flex flex-col gap-0.5">
-        <li>
-          <NavRow label="全部照片" title="全部照片" collapsed onClick={() => pick(null)} active={active === null}>
-            <SquaresFour size={16} />
-          </NavRow>
-        </li>
-        {TAG_META.map((entry) => (
-          <li key={entry.id}>
+      <div className="border-t border-line-subtle pt-3">
+        <ul className="flex flex-col gap-0.5">
+          <li>
             <NavRow
-              label={entry.label}
-              title={entry.label}
+              label="全部照片"
+              title="全部照片"
               collapsed
-              onClick={() => pick(entry.id)}
-              active={active === entry.id}
+              onClick={() => pick(null)}
+              subtle={inLibrary && active === null}
             >
-              <span className="text-xs font-medium">{entry.label.slice(0, 1)}</span>
+              <SquaresFour size={15} />
             </NavRow>
           </li>
-        ))}
-      </ul>
+          {TAG_META.map((entry) => {
+            const Icon = CATEGORY_ICON[entry.id] ?? SquaresFour;
+            const isSelected = inLibrary && active === entry.id;
+            return (
+              <li key={entry.id}>
+                <NavRow
+                  label={entry.label}
+                  title={entry.label}
+                  collapsed
+                  onClick={() => pick(active === entry.id ? null : entry.id)}
+                  active={isSelected}
+                >
+                  <Icon size={15} weight={isSelected ? "fill" : "regular"} />
+                </NavRow>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
     );
   }
 
@@ -250,21 +265,27 @@ function CategoryGroup({ collapsed }: { collapsed: boolean }) {
       <ul className="flex flex-col gap-0.5">
         <CategoryRow
           label="全部"
+          icon={<SquaresFour size={15} />}
           count={total}
-          active={active === null}
+          active={false}
+          subtle={inLibrary && active === null}
           onClick={() => pick(null)}
         />
-        {TAG_META.map((entry) => (
-          <CategoryRow
-            key={entry.id}
-            label={entry.label}
-            hint={entry.hint}
-            count={countFor(entry.id)}
-            active={active === entry.id}
-            // 再点一次当前分类就是取消筛选，省掉一次「先点全部」的往返。
-            onClick={() => pick(active === entry.id ? null : entry.id)}
-          />
-        ))}
+        {TAG_META.map((entry) => {
+          const Icon = CATEGORY_ICON[entry.id] ?? SquaresFour;
+          const isSelected = inLibrary && active === entry.id;
+          return (
+            <CategoryRow
+              key={entry.id}
+              label={entry.label}
+              icon={<Icon size={15} weight={isSelected ? "fill" : "regular"} />}
+              hint={entry.hint}
+              count={countFor(entry.id)}
+              active={isSelected}
+              onClick={() => pick(active === entry.id ? null : entry.id)}
+            />
+          );
+        })}
       </ul>
 
       {pending > 0 ? (
@@ -278,68 +299,81 @@ function CategoryGroup({ collapsed }: { collapsed: boolean }) {
 
 function CategoryRow({
   label,
+  icon,
   hint,
   count,
   active,
+  subtle = false,
   onClick,
 }: {
   label: string;
+  icon: ReactNode;
   hint?: string;
-  /** `null` 表示「还没问到」，和 0 不是一回事 */
   count: number | null;
   active: boolean;
+  subtle?: boolean;
   onClick(): void;
 }) {
+  const zero = count === 0;
   return (
     <li>
       <NavRow
         label={label}
-        // 原生 title 而不是 Tooltip 组件：这段说明是补充性的，
-        // 而侧栏里每一项都套一层气泡容器会让这一列多出十几个包层。
         title={hint ?? label}
         collapsed={false}
         active={active}
+        subtle={subtle}
         onClick={onClick}
         trailing={
-          <span className="tabular shrink-0 text-2xs text-ink-3">
+          <span
+            className={[
+              "tabular shrink-0 text-2xs",
+              active ? "text-accent" : zero ? "text-ink-disabled" : "text-ink-3",
+            ].join(" ")}
+          >
             {count === null ? "—" : count.toLocaleString("zh-CN")}
           </span>
         }
       >
-        {/*
-          这里只占位、不画图形。导航项有 16px 图标，分类项如果画一个更小的圆点，
-          同一列里就出现两种尺寸的图形，读起来像屏幕上的灰点而不是引导位。
-          留一个等宽空盒，让所有行的文字都对齐到同一条竖线上；
-          「哪一项是当前」由琥珀竖条和底色说，不靠图标。
-        */}
-        <span aria-hidden="true" className="w-4 shrink-0" />
+        {icon}
       </NavRow>
     </li>
   );
 }
 
 /**
- * 图库概况。只显示宿主真正报告的量：目录与资产数。
- * 三种状态分开说：还没读到、读到了且没目录、读到了有目录。
- * 读库途中不能先写「还没有选择目录」——那是在替宿主下结论。
- *
- * 这是全应用唯一显示图库路径的地方。状态栏不再重复一遍。
+ * 图库概况。全应用唯一显示图库路径的地方；点击可直达设置里的图库目录管理。
  */
 function LibrarySummary({ stats }: { stats: LibraryStats | null }) {
   const label = stats === null ? null : libraryLabel(stats.roots);
+  const dotClass =
+    stats === null || label === null
+      ? "bg-ink-disabled"
+      : stats.scanning
+        ? "bg-accent animate-pulse"
+        : stats.cancelled
+          ? "bg-warn"
+          : "bg-success";
 
   return (
-    <div className="mx-2 mb-2 rounded-md border border-line bg-sunken p-2.5">
-      <div className="lf-section-label flex items-center gap-1.5">
-        <SquaresFour size={12} />
-        本地图库
+    <button
+      type="button"
+      onClick={() => ui.setView("settings")}
+      title="在设置中管理图库目录"
+      className="lf-press mx-2 mb-2 block rounded-md border border-line bg-sunken/85 p-2.5 text-left hover:border-line-strong hover:bg-surface-2"
+    >
+      <div className="lf-section-label flex items-center justify-between gap-1.5">
+        <span className="flex items-center gap-1.5">
+          <SquaresFour size={12} />
+          本地图库
+        </span>
+        <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
       </div>
       {stats === null ? (
         <p className="mt-2 text-xs leading-relaxed text-ink-3">正在读取图库状态</p>
       ) : label !== null ? (
         <ul className="mt-2 flex flex-col gap-1">
-          {/* 多个目录时只显示「第一个 等 N 个目录」；完整列表在设置页里。 */}
-          <li className="truncate text-xs text-ink-2" title={stats.roots.join("\n")}>
+          <li className="truncate text-xs font-medium text-ink" title={stats.roots.join("\n")}>
             {label}
           </li>
           <Row label="资产" value={stats.assetCount.toLocaleString("zh-CN")} />
@@ -348,20 +382,10 @@ function LibrarySummary({ stats }: { stats: LibraryStats | null }) {
       ) : (
         <p className="mt-2 text-xs leading-relaxed text-ink-3">还没有选择目录，索引为空</p>
       )}
-    </div>
+    </button>
   );
 }
 
-/**
- * 索引这一行该说什么。
- *
- * 之前这里写的是「读取方式：只读」。它既没用也不对：只读暗示存在另一种写法，
- * 而应用里根本没有——批量操作会真的移动和删除文件，图库并不是只读的。
- * 一个没有出口的开关摆在界面上，用户只会去找那个不存在的另一半。
- *
- * 换成宿主真正报告的索引状态，三种情况都能对上「现在能不能查」这个问题：
- * 正在扫（结果还在补）、扫到一半被叫停（结果不全）、已就绪（可以随便查）。
- */
 function indexState(stats: LibraryStats): string {
   if (stats.scanning) return "扫描中";
   if (stats.cancelled) return "未扫完";

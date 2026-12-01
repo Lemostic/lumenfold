@@ -1,6 +1,6 @@
-import { Moon, Prohibit, Sun } from "@phosphor-icons/react";
+import { Prohibit } from "@phosphor-icons/react";
 import { formatBytes, formatCount } from "../lib/format";
-import { ui, useUi } from "../state/ui";
+import { useUi } from "../state/ui";
 import type { LibraryStats } from "../lib/types";
 
 interface StatusBarProps {
@@ -14,24 +14,21 @@ interface StatusBarProps {
 /**
  * 状态栏。数字一律用等宽表格数字,扫读时列能对齐。
  * 演示模式必须显式说明,否则用户会把占位图库当成真实索引结果。
- *
- * 扫描进行中时,「取消」就摆在这一行:全应用只有这一个地方能叫停扫描,
- * 放在工具栏里会被批量操作条顶掉,放在标题栏又会和窗口按钮抢注意力。
- *
- * v2:左侧三个分栏用 1px 分隔线分开,字号统一到 11px,数字走 tabular。
+ * 主题切换已统一归入标题栏右上角，状态栏专注呈现库计数、扫描进度、缓存与上下文快捷键。
  */
 export function StatusBar({ stats, demoMode, onCancelScan, onRescan }: StatusBarProps) {
   const selectedCount = useUi((s) => s.selected.size);
-  const theme = useUi((s) => s.theme);
+  const view = useUi((s) => s.view);
+  const markMode = useUi((s) => s.markMode);
 
   const scanning = stats?.scanning === true;
   const cancelled = stats?.cancelled === true;
 
   return (
-    <footer className="lf-panel-top flex h-7 shrink-0 items-center gap-2.5 border-t border-line bg-surface px-3 text-2xs text-ink-3">
+    <footer className="lf-panel-top flex h-(--lf-chrome-statusbar) shrink-0 items-center gap-2.5 border-t border-line bg-surface px-3 text-2xs text-ink-3">
       {demoMode ? (
         <>
-          <span className="rounded-full border border-accent-line bg-accent-soft px-1.5 py-px text-accent">
+          <span className="rounded-full border border-accent-line bg-accent-soft px-1.5 py-px font-medium text-accent">
             演示图库
           </span>
           <Divider />
@@ -69,7 +66,7 @@ export function StatusBar({ stats, demoMode, onCancelScan, onRescan }: StatusBar
       ) : cancelled ? (
         <>
           <Divider />
-          <span className="text-ink-2">扫描已取消,已保留上面这些照片</span>
+          <span className="text-ink-2">扫描已取消，已保留现有照片</span>
           {onRescan ? (
             <button
               type="button"
@@ -84,7 +81,9 @@ export function StatusBar({ stats, demoMode, onCancelScan, onRescan }: StatusBar
 
       <Divider />
 
-      <span className="tabular">已选 {formatCount(selectedCount)}</span>
+      <span className={`tabular ${selectedCount > 0 && markMode ? "font-medium text-accent" : ""}`}>
+        {markMode ? `已标记 ${formatCount(selectedCount)}` : `已选 ${formatCount(selectedCount)}`}
+      </span>
 
       <Divider />
 
@@ -92,8 +91,6 @@ export function StatusBar({ stats, demoMode, onCancelScan, onRescan }: StatusBar
         缓存 {stats ? formatBytes(stats.cacheBytes) : "0 B"}
       </span>
 
-      {/* 增量扫描到底跑没跑，得让人能看见。「上次扫描」那一句只在真的
-          扫过一遍、而且至少复用过一张的时候才出现——没有快照时它没话可说。 */}
       {!scanning && stats && !demoMode && (stats.scanReused > 0 || stats.scanProbed > 0) ? (
         <>
           <Divider />
@@ -108,18 +105,15 @@ export function StatusBar({ stats, demoMode, onCancelScan, onRescan }: StatusBar
 
       <div className="flex-1" />
 
-      {/* 图库路径不在这里重复一遍。侧栏「本地图库」已经把目录、资产数、索引状态
-          放在一个带标题的块里说清楚了；状态栏再抄一次路径，同一件事在屏幕上出现两遍，
-          而且两处都会在窗口变窄时先被截断——用户看到的是两个半截路径，而不是一个完整的。 */}
-      <button
-        type="button"
-        onClick={() => ui.setTheme(theme === "dark" ? "light" : "dark")}
-        aria-label={theme === "dark" ? "切换到亮色主题" : "切换到暗色主题"}
-        title={theme === "dark" ? "切换到亮色主题" : "切换到暗色主题"}
-        className="lf-press -mr-1 inline-flex h-5 w-5 items-center justify-center rounded-xs text-ink-3 hover:bg-surface-2 hover:text-ink"
-      >
-        {theme === "dark" ? <Moon size={13} /> : <Sun size={13} />}
-      </button>
+      {view === "library" || view === "timeline" ? (
+        <span className="hidden items-center gap-2 text-2xs text-ink-3 sm:inline-flex">
+          {markMode ? (
+            <span>单击标记 · Shift 连选 · Esc 清空</span>
+          ) : (
+            <span>方向键浏览 · 双击大图 · / 搜索</span>
+          )}
+        </span>
+      ) : null}
     </footer>
   );
 }

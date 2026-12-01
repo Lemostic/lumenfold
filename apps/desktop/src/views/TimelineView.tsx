@@ -3,6 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { Check, ClockCounterClockwise, Flag, Star } from "@phosphor-icons/react";
 import { EmptyState, ErrorState, SkeletonGrid } from "../components/States";
 import { Lightbox } from "../components/Lightbox";
+import { TileBadge } from "../components/TileBadge";
 import { usePagedAssets } from "../state/library";
 import { useElementWidth } from "../lib/useElementWidth";
 import { dayKey, formatDayHeading, formatMonthHeading, monthKey } from "../lib/format";
@@ -12,7 +13,8 @@ import { justifyRows, type JustifyRow } from "../lib/justified";
 import { ui, useUi } from "../state/ui";
 
 const GAP = 3;
-const HEADER_HEIGHT = 30;
+const MONTH_HEADER_HEIGHT = 38;
+const DAY_HEADER_HEIGHT = 28;
 const PAD_X = 12;
 
 const NO_ASSETS: DemoAsset[] = [];
@@ -60,7 +62,7 @@ function buildBlocks(
         kind: "month",
         id: `month-${month}`,
         label: asset.takenAt === null ? "未知时间" : formatMonthHeading(asset.takenAt),
-        height: HEADER_HEIGHT,
+        height: MONTH_HEADER_HEIGHT,
       });
       currentDay = "";
     }
@@ -72,7 +74,7 @@ function buildBlocks(
         kind: "day",
         id: `day-${day}`,
         label: formatDayHeading(asset.takenAt ?? 0),
-        height: HEADER_HEIGHT,
+        height: DAY_HEADER_HEIGHT,
       });
     }
 
@@ -250,11 +252,12 @@ export function TimelineView() {
                     <div
                       key={block.id}
                       style={{ transform: `translateY(${offset}px)`, height: block.height }}
-                      className="absolute top-0 left-0 flex w-full items-end px-3"
+                      className="absolute top-0 left-0 flex w-full items-end gap-3 px-3 pb-1.5"
                     >
-                      <h2 className="pb-1 text-xs font-medium tracking-wide text-ink-3">
+                      <h2 className="shrink-0 text-sm font-semibold tracking-tight text-ink">
                         {block.label}
                       </h2>
+                      <span aria-hidden="true" className="mb-1.5 h-px flex-1 bg-line" />
                     </div>
                   );
                 }
@@ -264,9 +267,9 @@ export function TimelineView() {
                     <div
                       key={block.id}
                       style={{ transform: `translateY(${offset}px)`, height: block.height }}
-                      className="absolute top-0 left-0 flex w-full items-end px-3"
+                      className="absolute top-0 left-0 flex w-full items-end px-3 pb-1.5"
                     >
-                      <h3 className="tabular pb-1 text-xs text-ink-2">{block.label}</h3>
+                      <h3 className="tabular text-xs font-medium text-ink-2">{block.label}</h3>
                     </div>
                   );
                 }
@@ -343,6 +346,7 @@ export function TimelineView() {
                               {asset.rating > 0 ? <Star size={12} weight="fill" /> : null}
                             </span>
                           ) : null}
+                          <TileBadge asset={asset} />
                         </button>
                       );
                     })}
@@ -356,10 +360,10 @@ export function TimelineView() {
       {pinnedDay.visible ? (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 z-[var(--lf-z-sticky)] h-9 border-b border-line bg-surface/92 backdrop-blur-sm"
+          className="pointer-events-none absolute inset-x-0 top-0 z-[var(--lf-z-sticky)] h-8 border-b border-line bg-surface/92 shadow-panel backdrop-blur-sm"
         >
           <div className="flex h-full items-center px-3">
-            <span className="tabular text-xs text-ink-2">{pinnedDay.label}</span>
+            <span className="tabular text-xs font-medium text-ink">{pinnedDay.label}</span>
           </div>
         </div>
       ) : null}

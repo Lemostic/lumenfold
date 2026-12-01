@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MagnifyingGlass, Sparkle, X } from "@phosphor-icons/react";
+import { MagnifyingGlass, Sparkle, TextAa, X } from "@phosphor-icons/react";
 import { JustifiedGrid } from "./JustifiedGrid";
 import { EmptyState, ErrorState, SkeletonGrid } from "../components/States";
 import { Lightbox } from "../components/Lightbox";
@@ -13,10 +13,10 @@ const PAGE_SIZE = 2000;
 
 /** 结果态：贴顶的紧凑条。 */
 const BAR_COMPACT =
-  "flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface px-6";
+  "lf-panel-top flex h-(--lf-chrome-searchbar) shrink-0 items-center gap-3 border-b border-line bg-surface px-6";
 /** 进入态：居中的大搜索框。 */
 const BAR_HERO =
-  "chrome-popover mx-auto flex h-14 w-full max-w-[640px] shrink-0 items-center gap-3 rounded-xl border border-line px-4 transition-shadow focus-within:border-line-strong focus-within:shadow-pop";
+  "chrome-popover mx-auto flex h-13 w-full max-w-[620px] shrink-0 items-center gap-3 rounded-lg border border-line-strong px-4 transition-[border-color,box-shadow] duration-(--lf-duration-fast) focus-within:border-accent-line focus-within:ring-2 focus-within:ring-(--lf-focus-halo)";
 
 const MODE_OPTIONS = [
   { value: "text" as const, label: "文本" },
@@ -124,12 +124,12 @@ export function SearchView() {
         className={
           hasQuery
             ? "hidden"
-            : "flex min-h-0 flex-1 flex-col items-center justify-end px-6"
+            : "flex min-h-0 flex-1 flex-col items-center justify-end px-6 pb-6"
         }
       >
-        <div className="flex flex-col items-center gap-2">
+        <div className="flex flex-col items-center gap-2 text-center">
           <div className="flex items-center gap-2 text-accent">
-            <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
               <path d="M1 13.5 13.5 1" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
               <path
                 d="M8.5 13.5 13.5 8.5"
@@ -139,16 +139,16 @@ export function SearchView() {
                 opacity="0.55"
               />
             </svg>
-            <span className="text-xl font-medium tracking-tight text-ink">Lumenfold</span>
+            <span className="text-md font-medium tracking-tight text-ink-2">Lumenfold</span>
           </div>
-          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink">搜索你的照片</h1>
-          <p className="text-sm text-ink-2 text-pretty">按文件名与路径查找。语义检索需要先建好向量索引。</p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">搜索本地图库</h1>
+          <p className="text-sm text-ink-2 text-pretty">按文件名与所在目录即时过滤，全部检索在本机完成。</p>
         </div>
       </div>
 
       {/* 区块 2：唯一的输入框，两种形态共用同一个 DOM 节点。 */}
       <div className={hasQuery ? BAR_COMPACT : BAR_HERO}>
-        <MagnifyingGlass size={18} className="shrink-0 text-ink-3" />
+        <MagnifyingGlass size={17} className="shrink-0 text-ink-3" />
         <input
           ref={inputRef}
           type="search"
@@ -156,7 +156,7 @@ export function SearchView() {
           onChange={handleChange}
           onCompositionStart={handleCompositionStart}
           onCompositionEnd={handleCompositionEnd}
-          placeholder={hasQuery ? "搜索文件名" : "比如：IMG_4821 / 海边"}
+          placeholder={hasQuery ? "搜索文件名或目录" : "例如：IMG_4821 或 2026"}
           aria-label="搜索照片"
           autoFocus
           className="min-w-0 flex-1 bg-transparent text-md text-ink placeholder:text-ink-3 focus-visible:outline-none"
@@ -174,9 +174,9 @@ export function SearchView() {
             type="button"
             aria-label="清除搜索"
             onClick={() => ui.setSearchQuery("")}
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-2 transition-colors hover:bg-surface-2 hover:text-ink"
+            className="lf-press inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-2 hover:bg-surface-2 hover:text-ink"
           >
-            <X size={16} />
+            <X size={15} />
           </button>
         ) : null}
       </div>
@@ -186,7 +186,7 @@ export function SearchView() {
         className={
           hasQuery
             ? "hidden"
-            : "flex min-h-0 flex-1 flex-col items-center px-6 pt-4"
+            : "flex min-h-0 flex-1 flex-col items-center px-6 pt-5"
         }
       >
         <Segmented
@@ -195,20 +195,54 @@ export function SearchView() {
           onChange={(next) => ui.setSearchMode(next)}
           options={MODE_OPTIONS}
         />
-        <ul className="mt-8 grid w-full max-w-[640px] grid-cols-2 gap-3 text-xs text-ink-2">
-          <li className="rounded-md border border-line bg-sunken p-3">
-            <p className="font-medium text-ink">文本检索</p>
-            <p className="mt-1 leading-relaxed text-ink-3 text-pretty">
-              查文件名与所在路径，不联网。关键词与说明文字要等元数据库建好之后才加入。
+        <div className="mt-6 grid w-full max-w-[620px] grid-cols-2 gap-3 text-xs text-ink-2">
+          <button
+            type="button"
+            onClick={() => ui.setSearchMode("text")}
+            className={[
+              "lf-press rounded-lg border p-3.5 text-left",
+              mode === "text"
+                ? "border-accent-line bg-surface shadow-panel"
+                : "border-line bg-surface/65 hover:border-line-strong hover:bg-surface",
+            ].join(" ")}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 font-medium text-ink">
+                <TextAa size={14} className={mode === "text" ? "text-accent" : "text-ink-3"} />
+                文本检索
+              </span>
+              <span className="rounded-full border border-success-line bg-success-soft px-1.5 py-px text-2xs text-success">
+                已就绪
+              </span>
+            </div>
+            <p className="mt-2 leading-relaxed text-ink-3 text-pretty">
+              查文件名与所在路径，不联网。关键词与说明文字会在元数据库写入落地后接入。
             </p>
-          </li>
-          <li className="rounded-md border border-line bg-sunken p-3">
-            <p className="font-medium text-ink">语义检索</p>
-            <p className="mt-1 leading-relaxed text-ink-3 text-pretty">
-              描述画面内容，由本地 CLIP 编码后在向量索引里找相似照片。
+          </button>
+          <button
+            type="button"
+            onClick={() => ui.setSearchMode("semantic")}
+            className={[
+              "lf-press rounded-lg border p-3.5 text-left",
+              mode === "semantic"
+                ? "border-accent-line bg-surface shadow-panel"
+                : "border-line bg-surface/65 hover:border-line-strong hover:bg-surface",
+            ].join(" ")}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 font-medium text-ink">
+                <Sparkle size={14} className={mode === "semantic" ? "text-accent" : "text-ink-3"} />
+                语义检索
+              </span>
+              <span className="rounded-full border border-line bg-sunken px-1.5 py-px text-2xs text-ink-3">
+                待建索引
+              </span>
+            </div>
+            <p className="mt-2 leading-relaxed text-ink-3 text-pretty">
+              描述画面内容，由本地 CLIP 编码后在向量索引里查找相似照片。
             </p>
-          </li>
-        </ul>
+          </button>
+        </div>
       </div>
 
       {/* 区块 4：结果。在输入框之后，增删不影响输入框。 */}

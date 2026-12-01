@@ -1,11 +1,11 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
+  GearSix,
   MagnifyingGlass,
   Minus,
   Moon,
   Square,
   Sun,
-  Wrench,
   X,
 } from "@phosphor-icons/react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -75,38 +75,45 @@ export function TitleBar({ scanning }: TitleBarProps) {
       {view === "search" ? (
         <div className="flex-1" />
       ) : (
-        <div className="no-drag mx-auto w-full max-w-[520px] px-2">
+        <div className="no-drag mx-auto w-full max-w-[460px] px-2">
           <div className="relative">
             <span className="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-ink-3">
-              <MagnifyingGlass size={14} />
+              <MagnifyingGlass size={13} />
             </span>
-            <button type="button" onClick={() => ui.setView("search")} aria-label="打开照片搜索"
-              className="lf-press flex h-7 w-full items-center rounded-md border border-line bg-surface-2 pr-2.5 pl-8 text-left text-xs text-ink-3 hover:border-line-strong hover:bg-surface-3 hover:text-ink-2">
+            <button
+              type="button"
+              onClick={() => ui.setView("search")}
+              aria-label="打开照片搜索"
+              className="lf-press flex h-7 w-full items-center gap-2 rounded-md border border-line bg-sunken/80 pr-1.5 pl-8 text-left text-xs hover:border-line-strong hover:bg-surface-2"
+            >
               {/*
                 文案只说今天真的做得到的事：按文件名与所在目录搜索。
                 以前这里写的是「输入一段描述搜索照片：大合照」——语义检索
                 还没落地，照着这句话敲的人只会得到一个空结果，而那是
                 界面先许了一个它兑不了的愿。
               */}
-              <span className="truncate">{query || "搜索文件名或目录"}</span>
+              <span className={`min-w-0 flex-1 truncate ${query ? "text-ink" : "text-ink-3"}`}>
+                {query || "搜索文件名或目录"}
+              </span>
+              <kbd aria-hidden="true" className="lf-kbd shrink-0">/</kbd>
             </button>
           </div>
         </div>
       )}
 
-      <div className="no-drag ml-auto flex shrink-0 items-center gap-0.5">
+      <div className="no-drag ml-auto flex h-full shrink-0 items-center gap-0.5 pr-1">
         <IconButton
           label={theme === "dark" ? "切换到亮色主题" : "切换到暗色主题"}
           onClick={() => ui.setTheme(theme === "dark" ? "light" : "dark")}
         >
-          {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+          {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
         </IconButton>
         <IconButton
           label="设置"
           active={view === "settings"}
           onClick={() => ui.setView("settings")}
         >
-          <Wrench size={16} />
+          <GearSix size={15} weight={view === "settings" ? "fill" : "regular"} />
         </IconButton>
 
         {appWindow && !IS_MAC ? (
@@ -115,7 +122,7 @@ export function TitleBar({ scanning }: TitleBarProps) {
             这三点合起来才像系统原生控件；留 4px 内缩再给个圆角悬停底，
             它就读起来像一个恰好排在右上角的普通应用按钮。
           */
-          <div className="ml-1 flex h-full items-stretch">
+          <div className="-mr-1 ml-1 flex h-full items-stretch">
             <WindowControl label="最小化" onClick={() => void appWindow.minimize()}>
               <Minus size={14} weight="bold" />
             </WindowControl>
